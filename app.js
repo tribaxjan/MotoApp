@@ -1,6 +1,7 @@
 'use strict';
 {
 const $ = id => document.getElementById(id);
+const VERSION = 6;
 const G = 9.81, D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -890,7 +891,7 @@ async function replan() {
     if (v.length < 3) { $('sugg').innerHTML = ''; return; }
     h = setTimeout(() => run(v, false), 400);
   };
-  $('qForm').onsubmit = e => { e.preventDefault(); clearTimeout(h); const v = $('q').value.trim(); if (v.length >= 2) { $('q').blur(); run(v, true); } };
+  if ($('qForm')) $('qForm').onsubmit = e => { e.preventDefault(); clearTimeout(h); const v = $('q').value.trim(); if (v.length >= 2) { $('q').blur(); run(v, true); } };
 }
 $('oHw').onchange = e => { settings.avoidHw = e.target.checked; saveSettings(); replan(); };
 $('oToll').onchange = e => { settings.avoidToll = e.target.checked; saveSettings(); replan(); };
@@ -991,6 +992,7 @@ async function navReroute(lat, lon) {
       await DB.put(r); toast('Obnovena přerušená jízda');
     }
   } catch {}
+  if ($('ver')) $('ver').textContent = 'verze ' + VERSION;
   renderHome();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 })();
