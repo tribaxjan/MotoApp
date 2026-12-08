@@ -138,7 +138,8 @@ h2{font:600 22px/1.1 "Barlow Condensed",sans-serif;margin:26px 0 10px}
 .wp i{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font:700 14px "Barlow Condensed";font-style:normal;background:var(--panel2)}
 .wp.me i{background:var(--green);color:#06210d}.wp.dest i{background:var(--red);color:#fff}
 .wp span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.wp button{min-height:40px;width:40px;padding:0;background:transparent;color:var(--dim)}
+.wp button{min-height:40px;width:40px;padding:0;background:transparent;color:var(--dim);flex:none}
+.wp button:disabled{opacity:.2}
 .srch{margin:10px 0}
 .srch input{width:100%;font:inherit;font-size:17px;background:var(--panel2);color:var(--ink);border:0;border-radius:14px;padding:14px;-webkit-user-select:text;user-select:text}
 #sugg button{display:block;width:100%;text-align:left;background:var(--panel);border-radius:0;margin:0;border-bottom:1px solid var(--line);font-weight:500;padding:10px 14px;min-height:52px}
@@ -302,6 +303,6 @@ input[type=range]{width:100%;accent-color:var(--acc);height:36px}
 <div class="toast" id="toast"></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="app.js?v=7"></script>
+<script src="app.js?v=8"></script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 'use strict';
 {
 const $ = id => document.getElementById(id);
-const VERSION = 7;
+const VERSION = 8;
 window.addEventListener('error', e => { try { const t = document.getElementById('toast'); t.textContent = 'Chyba: ' + e.message; t.classList.add('on'); setTimeout(() => t.classList.remove('on'), 6000); } catch {} });
 const G = 9.81, D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -820,8 +820,14 @@ function openPlan() {
 }
 function renderWps() {
   const w = planS.wps, n = w.length;
-  $('wps').innerHTML = `<div class="wp me"><i>●</i><span>Moje poloha</span></div>` + w.map((p, i) => `<div class="wp ${i === n - 1 ? 'dest' : ''}"><i>${i === n - 1 ? 'C' : i + 1}</i><span>${esc(p.name)}</span><button data-i="${i}" aria-label="Odebrat">✕</button></div>`).join('');
-  $('wps').querySelectorAll('button').forEach(b => b.onclick = () => { planS.wps.splice(+b.dataset.i, 1); renderWps(); replan(); });
+  const up = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>';
+  $('wps').innerHTML = `<div class="wp me"><i>●</i><span>Moje poloha</span></div>` + w.map((p, i) => `<div class="wp ${i === n - 1 ? 'dest' : ''}"><i>${i === n - 1 ? 'C' : i + 1}</i><span>${esc(p.name)}</span>` +
+    (n > 1 ? `<button data-mv="${i}" data-d="-1" aria-label="Posunout výš" ${i === 0 ? 'disabled' : ''}>${up}</button><button data-mv="${i}" data-d="1" aria-label="Posunout níž" ${i === n - 1 ? 'disabled' : ''} style="transform:scaleY(-1)">${up}</button>` : '') +
+    `<button data-i="${i}" aria-label="Odebrat">✕</button></div>`).join('') +
+    (n > 2 ? '<button id="wpRev" style="width:100%;min-height:40px;margin-bottom:6px;background:transparent;color:var(--dim);font-weight:500">⇅ Otočit pořadí zastávek a cíle</button>' : '');
+  $('wps').querySelectorAll('[data-i]').forEach(b => b.onclick = () => { planS.wps.splice(+b.dataset.i, 1); renderWps(); replan(); });
+  $('wps').querySelectorAll('[data-mv]').forEach(b => b.onclick = () => { const i = +b.dataset.mv, j = i + +b.dataset.d; [w[i], w[j]] = [w[j], w[i]]; renderWps(); replan(); });
+  if ($('wpRev')) $('wpRev').onclick = () => { w.reverse(); renderWps(); replan(); };
   $('q').placeholder = n ? 'Přidat zastávku…' : 'Kam pojedeš?';
   $('qHint').textContent = n ? 'Nové místo se přidá jako zastávka před cíl.' : '';
 }
