@@ -1,0 +1,653 @@
+'use strict';
+{
+const $ = id => document.getElementById(id);
+const G = 9.81, D2R = Math.PI / 180, R2D = 180 / Math.PI;
+const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+
+/* ---------- settings & calibration ---------- */
+const LS = {
+  get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+const settings = Object.assign({ autoPause: true, pauseKmh: 4, resumeKmh: 8, calib: true }, LS.get('moto.settings', {}));
+const saveSettings = () => LS.set('moto.settings', settings);
+const defaultCal = () => ({ u: null, f: [0, 0, 0], fN: 0, sAcc: 0, sN: 0, sgn: -1 });
+let cal = Object.assign(defaultCal(), LS.get('moto.cal', {}));
+const saveCal = () => LS.set('moto.cal', cal);
+
+/* ---------- storage (IndexedDB) ---------- */
+const DB = {
+  db: null,
+  open() {
+    return this.db ? Promise.resolve(this.db) : new Promise((res, rej) => {
+      const r = indexedDB.open('motojizda', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('rides', { keyPath: 'id' });
+      r.onsuccess = () => res(this.db = r.result);
+      r.onerror = () => rej(r.error);
+    });
+  },
+  async tx(mode, fn) {
+    const db = await this.open();
+    return new Promise((res, rej) => {
+      const t = db.transaction('rides', mode), s = t.objectStore('rides');
+      const req = fn(s);
+      t.oncomplete = () => res(req && req.result);
+      t.onerror = () => rej(t.error);
+    });
+  },
+  put(r) { return this.tx('readwrite', s => s.put(r)); },
+  get(id) { return this.tx('readonly', s => s.get(id)); },
+  del(id) { return this.tx('readwrite', s => s.delete(id)); },
+  all() { return this.tx('readonly', s => s.getAll()); }
+};
+
+/* ---------- geo helpers ---------- */
+function hav(a, b, c, d) {
+  const R = 6371000, p1 = a * D2R, p2 = c * D2R, dp = (c - a) * D2R, dl = (d - b) * D2R;
+  const h = Math.sin(dp / 2) ** 2 + Math.cos(p1) * Math.cos(p2) * Math.sin(dl / 2) ** 2;
+  return 2 * R * Math.asin(Math.sqrt(h));
+}
+function bearing(a, b, c, d) {
+  const p1 = a * D2R, p2 = c * D2R, dl = (d - b) * D2R;
+  return Math.atan2(Math.sin(dl) * Math.cos(p2), Math.cos(p1) * Math.sin(p2) - Math.sin(p1) * Math.cos(p2) * Math.cos(dl));
+}
+const wrap = a => { while (a > Math.PI) a -= 2 * Math.PI; while (a < -Math.PI) a += 2 * Math.PI; return a; };
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const norm = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+
+/* ---------- the recorder: sensor fusion + auto-pause ----------
+   Lean: on a motorbike the accelerometer always points "down the bike", so it can't see lean.
+   We use physics instead: sin(lean) = v * yawRate_bikeUp / g, with yaw rate from the gyroscope
+   (fast) or from GPS heading changes (fallback). Turn direction sign and forward axis are learnt
+   from GPS automatically, so the phone can sit in the mount any way round. */
+class Recorder {
+  constructor(opts = {}) {
+    this.now = opts.now || (() => Date.now());
+    this.cal = opts.cal || cal;
+    const t = this.now();
+    this.ride = { id: 'r' + t, start: t, end: t, name: '', gps: [], s: [], seg: 0, dist: 0, moving: 0, inProgress: true };
+    this.phase = this.cal.u && !opts.forceCalib ? 'rec' : 'calib';
+    this.calStart = null; this.calSum = [0, 0, 0]; this.calN = 0;
+    this.v = 0; this.vI = 0; this.lean = 0; this.leanG = 0; this.g = 0; this.aG = 0;
+    this.wF = 0; this.hF = [0, 0, 0]; this.lastImu = 0; this.imuT = 0;
+    this.wSum = 0; this.hSum = [0, 0, 0]; this.iN = 0;
+    this.last = null; this.lastS = 0; this.slowSince = null; this.paused = false; this.manual = false;
+    this.acc = 999; this.maxV = 0; this.maxL = 0; this.maxR = 0;
+  }
+  startCalib() { this.phase = 'calib'; this.calStart = null; this.calSum = [0, 0, 0]; this.calN = 0; }
+  onImu(t, a, r) {
+    if (this.phase === 'calib') {
+      if (this.calStart === null) this.calStart = t;
+      this.calSum = this.calSum.map((s, i) => s + a[i]); this.calN++;
+      if (t - this.calStart >= 3000) this.finishCalib();
+      return;
+    }
+    const dt = this.imuT ? clamp((t - this.imuT) / 1000, 0.001, 0.2) : 0.016;
+    this.imuT = t; this.lastImu = t;
+    // long-run mean of the accelerometer = the bike's up axis (turns are coordinated), used when not calibrated
+    const ka = 1 - Math.exp(-dt / 20);
+    this.aM = this.aM ? this.aM.map((x, i) => x + (a[i] - x) * ka) : a.slice();
+    if (!this.cal.u) { this.uN = (this.uN || 0) + 1; if (this.uN > 100) this.cal.u = norm(this.aM); else return; }
+    const u = this.cal.u;
+    const w = r ? dot([r[0] * D2R, r[1] * D2R, r[2] * D2R], u) : 0;   // yaw rate about bike's up axis
+    const ad = dot(a, u), h = [a[0] - ad * u[0], a[1] - ad * u[1], a[2] - ad * u[2]];
+    const kw = 1 - Math.exp(-dt / 0.25), kh = 1 - Math.exp(-dt / 0.35);
+    this.wF += (w - this.wF) * kw;
+    this.hF = this.hF.map((x, i) => x + (h[i] - x) * kh);
+    this.wSum += w; this.hSum = this.hSum.map((x, i) => x + h[i]); this.iN++;
+    this.g = this.cal.fN >= 6 ? dot(this.hF, this.cal.f) / G : this.aG / G;
+    if (this.cal.fN >= 6) this.vI = Math.max(0, this.vI + this.g * G * dt);   // speed between GPS fixes
+    if (r) {
+      const s = this.vI > 1.5 ? clamp(this.vI * this.cal.sgn * this.wF / G, -0.97, 0.97) : 0;
+      const target = Math.asin(s) * R2D;
+      this.lean += (target - this.lean) * (1 - Math.exp(-dt / 0.15));
+    }
+    if (t - this.lastS >= 200) this.sample(t);
+  }
+  finishCalib() {
+    if (this.calN > 10) {
+      const u = norm(this.calSum);
+      const changed = !this.cal.u || Math.acos(clamp(dot(u, this.cal.u), -1, 1)) > 0.15;
+      if (changed) Object.assign(this.cal, defaultCal());
+      this.cal.u = u;
+      if (this.cal === cal) saveCal();
+    }
+    this.phase = 'rec';
+  }
+  onGps(t, lat, lon, alt, spd, hdg, acc) {
+    this.acc = acc;
+    if (this.phase === 'calib' && this.lastImu === 0 && this.calStart === null && t - this.ride.start > 4000) this.phase = 'rec'; // no motion sensors
+    if (acc > 35) return;
+    const L = this.last;
+    let v = spd != null && spd >= 0 ? spd : null;
+    const dt = L ? (t - L.t) / 1000 : 0;
+    const d = L ? hav(L.lat, L.lon, lat, lon) : 0;
+    if (v === null) v = L && dt > 0 ? d / dt : 0;
+    let head = hdg != null && hdg >= 0 && v > 2 ? hdg * D2R : (L && d > 3 ? bearing(L.lat, L.lon, lat, lon) : (L ? L.head : null));
+    // auto-pause
+    const kmh = v * 3.6;
+    if (settings.autoPause && !this.manual) {
+      if (kmh < settings.pauseKmh) { if (this.slowSince === null) this.slowSince = t; if (!this.paused && t - this.slowSince > 4000) this.setPaused(true); }
+      else { this.slowSince = null; if (this.paused && kmh >= settings.resumeKmh) this.setPaused(false); }
+    }
+    const gap = L && dt > 8; // app was in background / GPS lost
+    if (gap && !this.paused) this.ride.seg++;
+    if (L && dt > 0 && dt <= 8) {
+      const a = (v - L.v) / dt;
+      this.aG += (a - this.aG) * 0.6;
+      if (head !== null && L.head !== null && v > 3) {
+        const wg = wrap(head - L.head) / dt;
+        this.leanG = Math.atan(v * wg / G) * R2D;
+        if (this.iN > 5 && Math.abs(wg) > 0.08 && v > 6) {         // learn turn-direction sign of the gyro
+          this.cal.sAcc += wg * (this.wSum / this.iN); this.cal.sN++;
+          if (this.cal.sN >= 6) this.cal.sgn = Math.sign(this.cal.sAcc) || -1;
+        }
+        if (this.iN > 5 && Math.abs(a) > 0.7 && Math.abs(this.leanG) < 12 && v > 3) { // learn forward axis
+          const hm = this.hSum.map(x => x / this.iN);
+          if (Math.hypot(...hm) > 0.3) {
+            const n = norm(hm), wt = Math.min(this.cal.fN, 30);
+            this.cal.f = norm(this.cal.f.map((x, i) => x * wt + n[i] * Math.sign(a)));
+            this.cal.fN++;
+          }
+        }
+      } else this.leanG = 0;
+      if (!this.paused && this.phase === 'rec') {
+        this.ride.dist += d;
+        this.ride.moving += dt;
+      }
+    }
+    this.wSum = 0; this.hSum = [0, 0, 0]; this.iN = 0;
+    this.v = v; this.vI = v;
+    this.last = { t, lat, lon, v, head };
+    if (!this.paused && this.phase === 'rec') {
+      this.ride.gps.push([t, +lat.toFixed(6), +lon.toFixed(6), alt == null ? null : Math.round(alt * 10) / 10, Math.round(v * 100) / 100, Math.round(acc), this.ride.seg]);
+      if (acc <= 20) this.maxV = Math.max(this.maxV, kmh);
+    }
+    this.ride.end = t;
+    if (t - this.lastImu > 1500) { this.lean = this.leanG; this.g = this.aG / G; this.sample(t); }
+  }
+  setPaused(p) {
+    if (this.paused === p) return;
+    this.paused = p;
+    if (!p) this.ride.seg++;
+    this.onPause && this.onPause(p);
+  }
+  sample(t) {
+    this.lastS = t;
+    if (this.paused || this.phase !== 'rec' || !this.last) return;
+    const kmh = this.v * 3.6;
+    this.ride.s.push([t, Math.round(kmh * 10) / 10, Math.round(this.lean * 10) / 10, Math.round(this.g * 100) / 100]);
+    if (kmh > 15) { if (this.lean > this.maxR) this.maxR = this.lean; if (-this.lean > this.maxL) this.maxL = -this.lean; }
+  }
+  finish() {
+    const r = this.ride;
+    r.inProgress = false; r.end = this.last ? this.last.t : this.now();
+    r.stats = computeStats(r);
+    if (!r.name) r.name = defaultName(r.start);
+    return r;
+  }
+}
+
+function defaultName(t) {
+  const h = new Date(t).getHours();
+  return (h < 5 ? 'Noční' : h < 11 ? 'Ranní' : h < 14 ? 'Polední' : h < 18 ? 'Odpolední' : h < 22 ? 'Večerní' : 'Noční') + ' jízda';
+}
+
+/* ---------- statistics ---------- */
+function computeStats(r) {
+  const g = r.gps, s = r.s, st = { dist: 0, moving: 0, maxV: 0, maxVi: -1, avgV: 0, maxL: 0, maxR: 0, maxLi: -1, maxRi: -1, maxA: 0, maxB: 0, gain: 0, loss: 0, altMin: null, altMax: null, t100: null, hist: [0, 0, 0, 0, 0] };
+  for (let i = 1; i < g.length; i++) {
+    const a = g[i - 1], b = g[i];
+    if (a[6] !== b[6]) continue;
+    const dt = (b[0] - a[0]) / 1000; if (dt <= 0 || dt > 8) continue;
+    st.dist += hav(a[1], a[2], b[1], b[2]); st.moving += dt;
+  }
+  for (let i = 1; i < g.length - 1; i++) {        // median of 3 removes GPS speed spikes
+    if (g[i][5] > 20) continue;
+    const m = [g[i - 1][4], g[i][4], g[i + 1][4]].sort((x, y) => x - y)[1] * 3.6;
+    if (m > st.maxV) { st.maxV = m; st.maxVi = i; }
+  }
+  if (g.length < 3) g.forEach((p, i) => { if (p[4] * 3.6 > st.maxV) { st.maxV = p[4] * 3.6; st.maxVi = i; } });
+  st.avgV = st.moving > 0 ? st.dist / st.moving * 3.6 : 0;
+  let low = null, prevT = null;
+  for (let i = 0; i < s.length; i++) {
+    const [t, v, l, a] = s[i];
+    const dt = prevT ? Math.min((t - prevT) / 1000, 1) : 0; prevT = t;
+    if (v >= 15) {
+      if (l > st.maxR) { st.maxR = l; st.maxRi = i; }
+      if (-l > st.maxL) { st.maxL = -l; st.maxLi = i; }
+      const al = Math.abs(l); st.hist[al < 10 ? 0 : al < 20 ? 1 : al < 30 ? 2 : al < 40 ? 3 : 4] += dt;
+    }
+    if (v >= 5) { if (a > st.maxA) st.maxA = a; if (-a > st.maxB) st.maxB = -a; }
+    if (v <= 3 || (dt >= 1 && v <= 15)) low = t;   // dt>=1: resumed after auto-pause
+    else if (v >= 100 && low !== null) { const x = (t - low) / 1000; if (x > 1.5 && (st.t100 === null || x < st.t100)) st.t100 = x; low = null; }
+  }
+  let ref = null;
+  for (const p of g) {
+    if (p[3] == null) continue;
+    st.altMin = st.altMin === null ? p[3] : Math.min(st.altMin, p[3]);
+    st.altMax = st.altMax === null ? p[3] : Math.max(st.altMax, p[3]);
+    if (ref === null) ref = p[3];
+    else if (p[3] - ref > 4) { st.gain += p[3] - ref; ref = p[3]; }
+    else if (ref - p[3] > 4) { st.loss += ref - p[3]; ref = p[3]; }
+  }
+  st.total = (r.end - r.start) / 1000;
+  return st;
+}
+
+/* ---------- formatting ---------- */
+const fT = s => { s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor(s % 3600 / 60), x = s % 60; return (h ? h + ':' + String(m).padStart(2, '0') : m) + ':' + String(x).padStart(2, '0'); };
+const fKm = m => (m / 1000).toFixed(m < 100000 ? 1 : 0);
+const fDate = t => new Date(t).toLocaleDateString('cs-CZ', { weekday: 'short', day: 'numeric', month: 'numeric', year: 'numeric' }) + ' · ' + new Date(t).toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' });
+
+function toast(msg) { const t = $('toast'); t.textContent = msg; t.classList.add('on'); clearTimeout(toast.h); toast.h = setTimeout(() => t.classList.remove('on'), 2600); }
+
+/* ---------- views ---------- */
+function show(id) { document.querySelectorAll('.view').forEach(v => v.classList.toggle('on', v.id === id)); }
+
+const speedColor = kmh => {
+  const stops = [[0, [47, 211, 199]], [40, [123, 216, 143]], [80, [245, 197, 66]], [120, [255, 90, 31]], [170, [255, 59, 92]]];
+  for (let i = 1; i < stops.length; i++) if (kmh <= stops[i][0]) {
+    const [a, ca] = stops[i - 1], [b, cb] = stops[i], k = (kmh - a) / (b - a);
+    return `rgb(${ca.map((c, j) => Math.round(c + (cb[j] - c) * k)).join(',')})`;
+  }
+  return 'rgb(255,59,92)';
+};
+
+function thumb(r) {
+  const g = r.gps; if (g.length < 2) return '<svg viewBox="0 0 84 84"></svg>';
+  let a = 90, b = -90, c = 180, d = -180;
+  g.forEach(p => { a = Math.min(a, p[1]); b = Math.max(b, p[1]); c = Math.min(c, p[2]); d = Math.max(d, p[2]); });
+  const k = Math.cos((a + b) / 2 * D2R), w = (d - c) * k || 1e-6, h = (b - a) || 1e-6, sc = 66 / Math.max(w, h);
+  const ox = (84 - w * sc) / 2, oy = (84 - h * sc) / 2, step = Math.max(1, Math.floor(g.length / 150));
+  const pts = g.filter((_, i) => i % step === 0).map(p => ((p[2] - c) * k * sc + ox).toFixed(1) + ',' + ((b - p[1]) * sc + oy).toFixed(1)).join(' ');
+  return `<svg viewBox="0 0 84 84"><polyline points="${pts}" fill="none" stroke="#ff5a1f" stroke-width="2.4" stroke-linejoin="round" stroke-linecap="round"/></svg>`;
+}
+
+async function renderHome() {
+  let rides = [];
+  try { rides = (await DB.all()).filter(r => !r.inProgress).sort((a, b) => b.start - a.start); } catch (e) { toast('Úložiště není dostupné'); }
+  const tot = rides.reduce((a, r) => (a.d += r.stats.dist, a.t += r.stats.moving, a), { d: 0, t: 0 });
+  $('totals').innerHTML = `<div class="tile"><b class="num">${fKm(tot.d)}</b><span>km celkem</span></div><div class="tile"><b class="num">${rides.length}</b><span>jízd</span></div><div class="tile"><b class="num">${tot.t < 36000 ? (tot.t / 3600).toFixed(1) : Math.round(tot.t / 3600)}</b><span>hodin v sedle</span></div>`;
+  $('list').innerHTML = rides.length ? rides.map(r => `<button class="ride" data-id="${esc(r.id)}">${thumb(r)}<div><h3>${esc(r.name)}</h3><div class="sub">${esc(fDate(r.start))}</div><div class="m"><span><b>${fKm(r.stats.dist)}</b> km</span><span><b>${fT(r.stats.moving)}</b></span><span><b>${Math.round(r.stats.maxV)}</b> max</span><span><b>${Math.round(Math.max(r.stats.maxL, r.stats.maxR))}°</b> náklon</span></div></div></button>`).join('')
+    : `<div class="empty"><p>Zatím žádná jízda. Připevni telefon a dej START.</p><button id="demoBtn">Vyzkoušet ukázkovou jízdu</button></div>`;
+  document.querySelectorAll('.ride').forEach(b => b.onclick = () => openDetail(b.dataset.id));
+  const db = $('demoBtn'); if (db) db.onclick = makeDemo;
+}
+
+/* ---------- live recording ---------- */
+let rec = null, watchId = null, wake = null, tickH = null, saveH = null;
+
+async function requestMotion() {
+  try {
+    if (typeof DeviceMotionEvent !== 'undefined' && typeof DeviceMotionEvent.requestPermission === 'function') {
+      return (await DeviceMotionEvent.requestPermission()) === 'granted';
+    }
+    return typeof DeviceMotionEvent !== 'undefined';
+  } catch { return false; }
+}
+async function keepAwake() {
+  try { if ('wakeLock' in navigator) { wake = await navigator.wakeLock.request('screen'); } } catch {}
+}
+const onMotion = e => {
+  if (!rec) return;
+  const a = e.accelerationIncludingGravity, r = e.rotationRate;
+  if (!a || a.x == null) return;
+  rec.onImu(Date.now(), [a.x, a.y, a.z], r && r.alpha != null ? [r.beta, r.gamma, r.alpha] : null);
+};
+const onPos = p => {
+  if (!rec) return;
+  const c = p.coords;
+  rec.onGps(Date.now(), c.latitude, c.longitude, c.altitude, c.speed, c.heading, c.accuracy);
+};
+
+async function startRide() {
+  const motionOK = await requestMotion();       // must be inside the tap on iPhone
+  if (!('geolocation' in navigator)) { toast('Tento prohlížeč nemá GPS'); return; }
+  rec = new Recorder({ forceCalib: settings.calib && motionOK });
+  if (!motionOK) { rec.phase = 'rec'; toast('Bez pohybových senzorů: náklon jen z GPS'); }
+  rec.onPause = p => { $('rec').classList.toggle('paused', p); $('pauseTxt').textContent = rec.manual ? 'Pozastaveno' : 'Automatická pauza'; $('pauseBtn').textContent = p ? 'Pokračovat' : 'Pauza'; if (navigator.vibrate) navigator.vibrate(80); };
+  $('rec').classList.remove('paused'); $('pauseBtn').textContent = 'Pauza';
+  window.addEventListener('devicemotion', onMotion);
+  watchId = navigator.geolocation.watchPosition(onPos, err => { $('gpsTxt').textContent = err.code === 1 ? 'GPS zakázána' : 'GPS chyba'; if (err.code === 1) toast('Povol polohu: Nastavení › Soukromí › Polohové služby'); }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
+  await keepAwake();
+  show('rec'); drawTicks();
+  if (rec.phase === 'calib') $('calib').classList.add('on');
+  tickH = setInterval(tick, 150);
+  saveH = setInterval(() => DB.put(rec.ride).catch(() => {}), 15000);
+}
+function tick() {
+  if (!rec) return;
+  const cOn = rec.phase === 'calib';
+  $('calib').classList.toggle('on', cOn);
+  if (cOn) { $('calN').textContent = rec.calStart ? Math.max(1, Math.ceil(3 - (Date.now() - rec.calStart) / 1000)) : 3; if (!rec.calStart && Date.now() - rec.ride.start > 2500) $('calN').textContent = '…'; }
+  const acc = rec.acc, pill = $('gpsPill');
+  pill.className = 'pill ' + (acc <= 12 ? 'ok' : acc <= 30 ? 'mid' : '');
+  $('gpsTxt').textContent = acc > 900 ? 'Hledám GPS' : 'GPS ±' + Math.round(acc) + ' m';
+  const r = rec.ride;
+  $('clock').textContent = fT(r.moving);
+  $('spd').textContent = rec.paused ? 0 : Math.round(rec.v * 3.6);
+  const lean = rec.paused ? 0 : clamp(rec.lean, -65, 65);
+  $('needle').setAttribute('transform', `rotate(${lean * 1.3846} 120 120)`); // 65° on gauge = 90° on dial
+  $('leanNow').textContent = Math.abs(Math.round(lean)) + '°';
+  $('mL').textContent = Math.round(rec.maxL) + '°'; $('mR').textContent = Math.round(rec.maxR) + '°';
+  $('leanMaxL').setAttribute('d', arc(-rec.maxL)); $('leanMaxR').setAttribute('d', arc(rec.maxR));
+  const g = rec.paused ? 0 : clamp(rec.g, -1.2, 1.2), f = $('gFill'), pct = Math.abs(g) / 1.2 * 50;
+  f.style.background = g >= 0 ? 'var(--green)' : 'var(--red)';
+  f.style.top = g >= 0 ? (50 - pct) + '%' : '50%'; f.style.height = pct + '%';
+  $('gNow').textContent = Math.abs(g).toFixed(2);
+  $('gLab').textContent = g > 0.05 ? 'zrychlení' : g < -0.05 ? 'brzdění' : '–';
+  $('rDist').textContent = fKm(r.dist);
+  $('rAvg').textContent = r.moving > 5 ? Math.round(r.dist / r.moving * 3.6) : 0;
+  $('rMax').textContent = Math.round(rec.maxV);
+}
+function arc(deg) {
+  if (Math.abs(deg) < 0.5) return '';
+  const p = a => { const t = (a * 1.3846 - 90) * D2R; return (120 + 90 * Math.cos(t)).toFixed(1) + ' ' + (120 + 90 * Math.sin(t)).toFixed(1); };
+  const d = clamp(deg, -65, 65);
+  return d > 0 ? `M${p(0)} A90 90 0 0 1 ${p(d)}` : `M${p(d)} A90 90 0 0 1 ${p(0)}`;
+}
+function drawTicks() {
+  let s = '';
+  for (let a = -60; a <= 60; a += 10) { const t = (a * 1.3846 - 90) * D2R, r1 = a % 30 ? 74 : 68; s += `<line x1="${120 + r1 * Math.cos(t)}" y1="${120 + r1 * Math.sin(t)}" x2="${120 + 80 * Math.cos(t)}" y2="${120 + 80 * Math.sin(t)}"/>`; }
+  $('ticks').innerHTML = s;
+}
+async function stopRide() {
+  if (!rec) return;
+  clearInterval(tickH); clearInterval(saveH);
+  navigator.geolocation.clearWatch(watchId);
+  window.removeEventListener('devicemotion', onMotion);
+  try { wake && wake.release(); } catch {} wake = null;
+  saveCal();
+  const r = rec.finish(); rec = null;
+  $('calib').classList.remove('on');
+  if (r.gps.length < 2) { await DB.del(r.id).catch(() => {}); toast('Jízda byla moc krátká, neuložena'); show('home'); renderHome(); return; }
+  await DB.put(r);
+  if (navigator.vibrate) navigator.vibrate([60, 60, 60]);
+  openDetail(r.id);
+}
+document.addEventListener('visibilitychange', () => { if (rec && document.visibilityState === 'visible') { keepAwake(); toast('Záznam pokračuje'); } });
+
+/* hold-to-stop */
+{
+  let h = null, t0 = 0;
+  const b = $('stopBtn'), fill = $('stopFill');
+  const step = () => { const k = (performance.now() - t0) / 1200; fill.style.transform = `scaleX(${Math.min(k, 1)})`; if (k >= 1) { end(); stopRide(); } else h = requestAnimationFrame(step); };
+  const end = () => { cancelAnimationFrame(h); h = null; fill.style.transform = 'scaleX(0)'; };
+  b.addEventListener('pointerdown', e => { e.preventDefault(); t0 = performance.now(); h = requestAnimationFrame(step); });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev => b.addEventListener(ev, end));
+}
+$('pauseBtn').onclick = () => { if (!rec) return; rec.manual = !rec.paused; rec.setPaused(!rec.paused); if (!rec.paused) rec.manual = false; };
+$('startBtn').onclick = startRide;
+
+/* ---------- detail ---------- */
+let dMap = null, dLayer = null, cur = null, hoverMk = null;
+
+function routeLayer(r, map) {
+  const L_ = window.L, grp = L_.featureGroup(), g = r.gps;
+  for (let i = 1; i < g.length; i++) {
+    if (g[i][6] !== g[i - 1][6]) continue;
+    L_.polyline([[g[i - 1][1], g[i - 1][2]], [g[i][1], g[i][2]]], { color: speedColor(g[i][4] * 3.6), weight: 5, opacity: .95, lineCap: 'round' }).addTo(grp);
+  }
+  const pin = (p, col, txt) => L_.circleMarker([p[1], p[2]], { radius: 7, color: '#0e1013', weight: 3, fillColor: col, fillOpacity: 1 }).bindTooltip(txt).addTo(grp);
+  if (g.length) { pin(g[0], '#7bd88f', 'Start'); pin(g[g.length - 1], '#ff3b5c', 'Cíl'); }
+  if (r.stats.maxVi >= 0) pin(g[r.stats.maxVi], '#ff5a1f', 'Max ' + Math.round(r.stats.maxV) + ' km/h');
+  return grp;
+}
+function makeMap(el) {
+  if (!window.L) { el.innerHTML = '<p class="sub" style="padding:20px">Mapa se načte, až bude internet.</p>'; return null; }
+  const m = L.map(el, { zoomControl: false, attributionControl: true });
+  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { maxZoom: 19, subdomains: 'abcd', attribution: '© OpenStreetMap, © CARTO' }).addTo(m);
+  return m;
+}
+
+async function openDetail(id) {
+  const r = await DB.get(id); if (!r) return;
+  cur = r; show('detail');
+  $('dName').textContent = r.name; $('dDate').textContent = fDate(r.start);
+  const s = r.stats;
+  const tile = (v, u, l, cls = '') => `<div class="tile ${cls}"><b class="num">${v}<small>${u}</small></b><span>${l}</span></div>`;
+  $('dStats').innerHTML =
+    tile(fKm(s.dist), 'km', 'vzdálenost') + tile(fT(s.moving), '', 'čas jízdy') +
+    tile(Math.round(s.maxV), 'km/h', 'max rychlost') + tile(Math.round(s.avgV), 'km/h', 'průměr v pohybu') +
+    `<div class="tile wide"><div class="leanLR"><div><b class="num" style="color:var(--cyan)">${Math.round(s.maxL)}°</b><span>max náklon vlevo</span></div><svg width="64" height="44" viewBox="0 0 64 44"><path d="M32 40 L${32 - 26 * Math.sin(s.maxL * D2R)} ${40 - 34 * Math.cos(s.maxL * D2R)}M32 40 L${32 + 26 * Math.sin(s.maxR * D2R)} ${40 - 34 * Math.cos(s.maxR * D2R)}" stroke="#2fd3c7" stroke-width="4" stroke-linecap="round"/><line x1="32" y1="40" x2="32" y2="6" stroke="#ffffff33" stroke-width="2" stroke-dasharray="3 3"/></svg><div style="text-align:right"><b class="num" style="color:var(--cyan)">${Math.round(s.maxR)}°</b><span>max náklon vpravo</span></div></div></div>` +
+    tile(s.maxA.toFixed(2), 'g', 'max zrychlení') + tile(s.maxB.toFixed(2), 'g', 'max brzdění') +
+    tile(s.t100 ? s.t100.toFixed(1) : '–', s.t100 ? 's' : '', '0–100 km/h') + tile(fT(s.total), '', 'celkový čas vč. pauz') +
+    (s.altMax !== null ? tile('↑' + Math.round(s.gain), 'm', `stoupání · ${Math.round(s.altMin)}–${Math.round(s.altMax)} m n. m.`, 'wide') : '');
+  const tot = s.hist.reduce((a, b) => a + b, 0) || 1, lab = ['0–10°', '10–20°', '20–30°', '30–40°', '40°+'];
+  $('hist').innerHTML = s.hist.map((x, i) => `<div class="hr"><span>${lab[i]}</span><div class="bar"><i style="width:${(x / tot * 100).toFixed(1)}%"></i></div><span class="num">${Math.round(x / tot * 100)} % · ${fT(x)}</span></div>`).join('');
+  requestAnimationFrame(() => {
+    if (!dMap) dMap = makeMap($('dMap'));
+    if (dMap) {
+      dMap.invalidateSize();
+      if (dLayer) dLayer.remove();
+      dLayer = routeLayer(r, dMap);
+      if (r.gps.length) dMap.fitBounds(dLayer.getBounds(), { padding: [24, 24] });
+      dLayer.addTo(dMap);
+      if (hoverMk) hoverMk.remove();
+      hoverMk = null;
+    }
+    const tl = timeline(r), xs = tl.sx;
+    const at = i => { const p = posAt(r, tl, tl.sx[i]); if (dMap && p) { if (!hoverMk) hoverMk = L.circleMarker(p, { radius: 8, color: '#fff', weight: 3, fillColor: '#ff5a1f', fillOpacity: 1 }).addTo(dMap); hoverMk.setLatLng(p); } };
+    chart($('cSpd'), xs, r.s.map(x => x[1]), { col: '#ff5a1f', unit: 'km/h', fmt: v => Math.round(v), min: 0, onPick: at });
+    chart($('cLean'), xs, r.s.map(x => x[2]), { col: '#2fd3c7', unit: '°', fmt: v => (v < 0 ? 'L ' : v > 0 ? 'P ' : '') + Math.abs(Math.round(v)), sym: true, idle: (a, b) => `vlevo max <b>${Math.round(-b)}°</b> · vpravo max <b>${Math.round(a)}°</b> · nahoře vpravo`, onPick: at });
+    chart($('cG'), xs, r.s.map(x => x[3]), { col: '#7bd88f', neg: '#ff3b5c', unit: 'g', fmt: v => v.toFixed(2), sym: true, idle: (a, b) => `zrychlení <b>${a.toFixed(2)} g</b> · brzdění <b>${(-b).toFixed(2)} g</b>`, onPick: at });
+    const ga = r.gps.filter(p => p[3] != null);
+    if (ga.length > 1) chart($('cAlt'), ga.map(p => tl.map(p[0])), ga.map(p => p[3]), { col: '#c7ccd3', unit: 'm', fmt: v => Math.round(v) });
+    else $('cAlt').innerHTML = '<div class="lab">Bez údajů o výšce</div>';
+  });
+}
+
+/* replay timeline: real time with pauses/gaps squeezed out */
+function timeline(r) {
+  const ts = [...r.gps.map(p => p[0]), ...r.s.map(p => p[0])].sort((a, b) => a - b);
+  const K = [], V = []; let acc = 0, prev = null;
+  for (const t of ts) { if (prev !== null) acc += Math.min(t - prev, 3000); K.push(t); V.push(acc); prev = t; }
+  const map = t => { let lo = 0, hi = K.length - 1; if (!K.length) return 0; if (t <= K[0]) return 0; if (t >= K[hi]) return V[hi]; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (K[m] <= t) lo = m; else hi = m; } return V[lo] + (t - K[lo]); };
+  return { map, len: acc, sx: r.s.map(p => map(p[0])), gx: r.gps.map(p => map(p[0])) };
+}
+function bs(arr, x) { let lo = 0, hi = arr.length - 1; if (x <= arr[0]) return 0; if (x >= arr[hi]) return hi; while (hi - lo > 1) { const m = (lo + hi) >> 1; if (arr[m] <= x) lo = m; else hi = m; } return lo; }
+function posAt(r, tl, x) {
+  const g = r.gps; if (!g.length) return null;
+  const i = bs(tl.gx, x), j = Math.min(i + 1, g.length - 1), span = tl.gx[j] - tl.gx[i];
+  const k = span > 0 ? clamp((x - tl.gx[i]) / span, 0, 1) : 0;
+  return [g[i][1] + (g[j][1] - g[i][1]) * k, g[i][2] + (g[j][2] - g[i][2]) * k];
+}
+
+/* ---------- charts ---------- */
+function chart(box, xs, ys, o) {
+  box.innerHTML = '<canvas></canvas><div class="lab"></div>';
+  const cv = box.firstChild, lab = box.lastChild;
+  if (ys.length < 2) { lab.textContent = 'Málo dat'; return; }
+  let mn = o.min ?? Math.min(...ys), mx = Math.max(...ys);
+  if (o.sym) { const m = Math.max(Math.abs(mn), Math.abs(mx), 0.01); mn = -m; mx = m; }
+  if (mx - mn < 1e-6) mx = mn + 1;
+  const x0 = xs[0], x1 = xs[xs.length - 1] || 1;
+  const idle = o.idle ? o.idle(Math.max(...ys), Math.min(...ys)) : `max <b>${o.fmt(Math.max(...ys))}</b> ${o.unit}`;
+  let pick = -1;
+  const draw = () => {
+    const W = box.clientWidth, H = box.clientHeight, dpr = devicePixelRatio || 1;
+    cv.width = W * dpr; cv.height = H * dpr;
+    const c = cv.getContext('2d'); c.scale(dpr, dpr);
+    const pt = 34, pb = 22, px = X => 10 + (X - x0) / (x1 - x0 || 1) * (W - 20), py = Y => pt + (1 - (Y - mn) / (mx - mn)) * (H - pt - pb);
+    c.strokeStyle = '#ffffff14'; c.lineWidth = 1; c.fillStyle = '#9aa1ab'; c.font = '11px Barlow';
+    for (let k = 0; k <= 2; k++) { const Y = mn + (mx - mn) * k / 2, yy = py(Y); c.beginPath(); c.moveTo(10, yy); c.lineTo(W - 10, yy); c.stroke(); c.fillText(o.fmt(Y), W - 44, yy - 3); }
+    const mins = (x1 - x0) / 60000, stepM = mins > 120 ? 30 : mins > 40 ? 10 : mins > 12 ? 5 : 1;
+    for (let m = 0; m <= mins; m += stepM) c.fillText(m + ' min', px(x0 + m * 60000) + 2, H - 6);
+    const step = Math.max(1, Math.floor(ys.length / (W * 1.5)));
+    const path = () => { c.beginPath(); for (let i = 0; i < ys.length; i += step) { const X = px(xs[i]), Y = py(ys[i]); i ? c.lineTo(X, Y) : c.moveTo(X, Y); } };
+    const base = py(o.sym ? 0 : mn);
+    const fillWith = (col, clipTop) => { c.save(); c.beginPath(); clipTop ? c.rect(0, 0, W, base) : c.rect(0, base, W, H); c.clip(); path(); c.lineTo(px(xs[ys.length - 1]), base); c.lineTo(px(xs[0]), base); c.closePath(); c.fillStyle = col + '33'; c.fill(); path(); c.strokeStyle = col; c.lineWidth = 2; c.stroke(); c.restore(); };
+    fillWith(o.col, true); fillWith(o.neg || o.col, false);
+    if (pick >= 0) { const X = px(xs[pick]); c.strokeStyle = '#fff'; c.beginPath(); c.moveTo(X, pt - 6); c.lineTo(X, H - pb); c.stroke(); c.fillStyle = '#fff'; c.beginPath(); c.arc(X, py(ys[pick]), 4, 0, 7); c.fill(); }
+  };
+  lab.innerHTML = idle;
+  const ro = new ResizeObserver(draw); ro.observe(box);
+  const move = e => {
+    const rc = box.getBoundingClientRect(), X = x0 + clamp((e.clientX - rc.left - 10) / (rc.width - 20), 0, 1) * (x1 - x0);
+    pick = bs(xs, X); draw();
+    lab.innerHTML = `<b>${o.fmt(ys[pick])}</b> ${o.unit} · ${fT((xs[pick] - x0) / 1000)}`;
+    o.onPick && o.onPick(pick);
+  };
+  box.onpointermove = move; box.onpointerdown = move;
+  box.onpointerleave = () => { pick = -1; draw(); lab.innerHTML = idle; };
+}
+
+/* ---------- replay ---------- */
+let rMap = null, rRoute = null, rDone = null, rMk = null, play = { x: 0, on: false, sp: 20, follow: true, last: 0, tl: null, r: null };
+function openReplay() {
+  const r = cur; if (!r || r.gps.length < 2) return;
+  show('replay'); $('rName').textContent = r.name;
+  play = Object.assign(play, { x: 0, on: false, tl: timeline(r), r });
+  requestAnimationFrame(() => {
+    if (!rMap) rMap = makeMap($('rMap'));
+    if (rMap) {
+      rMap.invalidateSize();
+      [rRoute, rDone, rMk].forEach(l => l && l.remove());
+      const segs = {}; r.gps.forEach(q => (segs[q[6]] = segs[q[6]] || []).push([q[1], q[2]]));
+      rRoute = L.polyline(Object.values(segs), { color: '#c7ccd3', opacity: .45, weight: 5 });
+      rMap.fitBounds(rRoute.getBounds(), { padding: [30, 30] });
+      rRoute.addTo(rMap);
+      rDone = L.polyline([[r.gps[0][1], r.gps[0][2]]], { color: '#ff5a1f', weight: 6 }).addTo(rMap);
+      rMk = L.circleMarker([r.gps[0][1], r.gps[0][2]], { radius: 10, color: '#fff', weight: 4, fillColor: '#ff5a1f', fillOpacity: 1 }).addTo(rMap);
+    }
+    updReplay();
+  });
+}
+function updReplay() {
+  const { r, tl, x } = play;
+  const i = r.s.length ? bs(tl.sx, x) : -1, s = i >= 0 ? r.s[i] : [0, 0, 0, 0];
+  $('pS').textContent = Math.round(s[1]);
+  $('pL').textContent = (s[2] < -1 ? 'L ' : s[2] > 1 ? 'P ' : '') + Math.abs(Math.round(s[2])) + '°';
+  $('pG').textContent = s[3].toFixed(2); $('pG').style.color = s[3] < -0.05 ? 'var(--red)' : s[3] > 0.05 ? 'var(--green)' : '';
+  const gi = bs(tl.gx, x);
+  let d = 0; for (let k = 1; k <= gi; k++) if (r.gps[k][6] === r.gps[k - 1][6]) d += hav(r.gps[k - 1][1], r.gps[k - 1][2], r.gps[k][1], r.gps[k][2]);
+  $('pD').textContent = fKm(d);
+  $('rClock').textContent = fT(x / 1000) + ' / ' + fT(tl.len / 1000);
+  $('pRange').value = Math.round(x / (tl.len || 1) * 1000);
+  const p = posAt(r, tl, x);
+  if (rMap && p) {
+    rMk.setLatLng(p);
+    rDone.setLatLngs([...r.gps.slice(0, gi + 1).map(q => [q[1], q[2]]), p]);
+    if (play.follow) rMap.panTo(p, { animate: false });
+  }
+}
+function loop(ts) {
+  if (!play.on) return;
+  const dt = play.last ? ts - play.last : 0; play.last = ts;
+  play.x = Math.min(play.x + dt * play.sp, play.tl.len);
+  updReplay();
+  if (play.x >= play.tl.len) { play.on = false; $('pPlay').textContent = '▶'; return; }
+  requestAnimationFrame(loop);
+}
+$('pPlay').onclick = () => { play.on = !play.on; $('pPlay').textContent = play.on ? '❚❚' : '▶'; if (play.on) { if (play.x >= play.tl.len) play.x = 0; if (play.follow && rMap) rMap.setZoom(Math.max(rMap.getZoom(), 15)); play.last = 0; requestAnimationFrame(loop); } };
+$('pRange').oninput = e => { play.x = e.target.value / 1000 * play.tl.len; updReplay(); };
+$('pSpeed').onclick = e => { const b = e.target.closest('button'); if (!b) return; play.sp = +b.dataset.x; $('pSpeed').querySelectorAll('button').forEach(x => x.classList.toggle('on', x === b)); };
+$('pFollow').onclick = () => { play.follow = !play.follow; $('pFollow').classList.toggle('on', play.follow); $('pFollow').style.background = play.follow ? '' : 'transparent'; };
+$('rBack').onclick = () => { play.on = false; $('pPlay').textContent = '▶'; show('detail'); };
+$('playBtn').onclick = openReplay;
+$('backBtn').onclick = () => { show('home'); renderHome(); };
+
+/* ---------- sheets: rename, delete, settings ---------- */
+function sheet(html, bind) { $('sheetIn').innerHTML = html; $('sheet').classList.add('on'); bind && bind(); }
+const closeSheet = () => $('sheet').classList.remove('on');
+$('sheet').onclick = e => { if (e.target.id === 'sheet') closeSheet(); };
+$('renBtn').onclick = () => sheet(`<h2 style="margin-top:0">Název jízdy</h2><input type="text" id="nm" maxlength="60"><div class="btns"><button id="nmOk" style="background:var(--acc);color:#140a05">Uložit</button><button id="nmNo">Zrušit</button></div>`, () => {
+  $('nm').value = cur.name; $('nm').focus();
+  $('nmOk').onclick = async () => { cur.name = $('nm').value.trim() || cur.name; await DB.put(cur); $('dName').textContent = cur.name; closeSheet(); };
+  $('nmNo').onclick = closeSheet;
+});
+$('delBtn').onclick = () => sheet(`<h2 style="margin-top:0">Smazat jízdu?</h2><p>„${esc(cur.name)}“ zmizí natrvalo.</p><div class="btns"><button id="dOk" style="background:var(--red);color:#fff">Smazat</button><button id="dNo">Nechat</button></div>`, () => {
+  $('dOk').onclick = async () => { await DB.del(cur.id); closeSheet(); show('home'); renderHome(); toast('Jízda smazána'); };
+  $('dNo').onclick = closeSheet;
+});
+$('setBtn').onclick = () => sheet(`<h2 style="margin-top:0">Nastavení</h2>
+  <label>Automatická pauza při zastavení<input type="checkbox" class="sw" id="sAP"></label>
+  <label>Pauza pod<span class="row"><button class="icon" data-k="pauseKmh" data-d="-1">−</button><b class="num" id="vP" style="width:56px;text-align:center"></b><button class="icon" data-k="pauseKmh" data-d="1">+</button></span></label>
+  <label>Kalibrace náklonu při každém startu<input type="checkbox" class="sw" id="sCal"></label>
+  <p>Náklon se počítá z gyroskopu a rychlosti. Směr jízdy a stranu otáčení se aplikace naučí sama během prvních zatáček; po přesunutí držáku zresetuj senzory.</p>
+  <div class="btns"><button id="sReset">Resetovat kalibraci senzorů</button><button id="sDemo">Přidat ukázkovou jízdu</button><button id="sExp">Zálohovat všechny jízdy</button><label style="border:0;padding:0;display:block"><span class="sub">Obnovit ze zálohy</span><input type="file" id="sImp" accept=".json,application/json" style="margin-top:6px;color:var(--dim)"></label><button id="sOk" style="background:var(--acc);color:#140a05">Hotovo</button></div>`, () => {
+  $('sAP').checked = settings.autoPause; $('sCal').checked = settings.calib;
+  const upd = () => { $('vP').textContent = settings.pauseKmh + ' km/h'; };
+  upd();
+  $('sheetIn').querySelectorAll('[data-k]').forEach(b => b.onclick = e => { e.preventDefault(); settings.pauseKmh = clamp(settings.pauseKmh + +b.dataset.d, 1, 15); settings.resumeKmh = settings.pauseKmh * 2; upd(); saveSettings(); });
+  $('sAP').onchange = e => { settings.autoPause = e.target.checked; saveSettings(); };
+  $('sCal').onchange = e => { settings.calib = e.target.checked; saveSettings(); };
+  $('sReset').onclick = () => { cal = defaultCal(); saveCal(); toast('Kalibrace smazána'); };
+  $('sDemo').onclick = () => { closeSheet(); makeDemo(); };
+  $('sExp').onclick = async () => download('moto-jizdy-zaloha.json', JSON.stringify(await DB.all()), 'application/json');
+  $('sImp').onchange = async e => { try { const arr = JSON.parse(await e.target.files[0].text()); for (const r of arr) if (r.id && r.gps) await DB.put(r); toast('Obnoveno ' + arr.length + ' jízd'); closeSheet(); renderHome(); } catch { toast('Soubor nejde načíst'); } };
+  $('sOk').onclick = closeSheet;
+});
+
+function download(name, text, type) {
+  const blob = new Blob([text], { type });
+  const f = new File([blob], name, { type });
+  if (navigator.canShare && navigator.canShare({ files: [f] })) { navigator.share({ files: [f], title: name }).catch(() => {}); return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+$('gpxBtn').onclick = () => {
+  const r = cur, segs = {};
+  r.gps.forEach(p => (segs[p[6]] = segs[p[6]] || []).push(p));
+  const x = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Moto Jizda" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${esc(r.name)}</name>` +
+    Object.values(segs).map(sg => '<trkseg>' + sg.map(p => `<trkpt lat="${p[1]}" lon="${p[2]}">${p[3] != null ? `<ele>${p[3]}</ele>` : ''}<time>${new Date(p[0]).toISOString()}</time></trkpt>`).join('') + '</trkseg>').join('') + '</trk></gpx>';
+  download((r.name || 'jizda').replace(/[^\w\-]+/g, '_') + '.gpx', x, 'application/gpx+xml');
+};
+$('jsonBtn').onclick = () => download((cur.name || 'jizda').replace(/[^\w\-]+/g, '_') + '.json', JSON.stringify(cur), 'application/json');
+
+/* ---------- demo ride (simulated sensors through the real pipeline) ---------- */
+function simulateRide(seed = 7) {
+  let rnd = seed; const rand = () => (rnd = (rnd * 16807) % 2147483647) / 2147483647 - 0.5;
+  const t0 = Date.now() - 40 * 60000, lat0 = 49.7385, lon0 = 13.3736;
+  let t = t0; const fake = { now: () => t };
+  const R = new Recorder({ now: fake.now, cal: defaultCal(), forceCalib: true });
+  // script: [seconds, target km/h, curvature 1/m (+ = right)]
+  const plan = [[6, 0, 0], [12, 50, 0], [25, 50, 0.004], [20, 70, 0], [10, 70, -0.012], [18, 90, 0], [8, 60, 0.02], [8, 60, -0.022], [20, 100, 0], [6, 40, 0.04], [14, 85, 0], [9, 70, 0.016], [9, 70, -0.017], [12, 110, 0], [8, 55, 0.03], [10, 90, 0], [14, 0, 0], [25, 0, 0],
+    [8, 0, 0], [11, 105, 0], [30, 120, 0], [10, 80, -0.012], [10, 80, 0.013], [15, 95, 0], [7, 45, -0.045], [7, 45, 0.045], [20, 90, 0.003], [12, 75, -0.014], [12, 75, 0.014], [22, 100, 0], [8, 50, 0.028], [25, 60, 0], [10, 30, -0.03], [15, 0, 0], [4, 0, 0]];
+  let truth = 0, x = 0, y = 0, th = 0.6, v = 0, k = 0, phi = 0, alt = 340, nextGps = t0 + 1000;
+  const dt = 0.02;
+  for (const [dur, vt, kt] of plan) {
+    for (let s = 0; s < dur; s += dt) {
+      t += dt * 1000;
+      const vT = vt / 3.6, dv = clamp(vT - v, -6.5 * dt, 3.8 * dt), a = dv / dt * (Math.abs(vT - v) > 0.2 ? 1 : 0.3);
+      v = Math.max(0, v + dv);
+      k += (kt - k) * Math.min(1, dt / 0.8);
+      if (v > 1) k = clamp(k, -0.85 * G / (v * v), 0.85 * G / (v * v));   // a rider doesn't lean past ~40°
+      const w = v * k, phiN = Math.atan(v * v * k / G), roll = (phiN - phi) / dt; phi = phiN; truth = Math.max(truth, Math.abs(phi) * R2D);
+      th += w * dt; x += Math.sin(th) * v * dt; y += Math.cos(th) * v * dt; alt += Math.sin(x / 300) * v * dt * 0.03;
+      const vib = 0.6 + v * 0.02;
+      // phone portrait in a handlebar mount facing the rider: device y = bike up, -z = forward (Android axis convention)
+      R.onImu(t, [rand() * vib, G / Math.cos(phi) + rand() * vib, -a + rand() * vib], [(-w * Math.sin(phi)) * R2D + rand() * 2, (-w * Math.cos(phi)) * R2D + rand() * 2, -roll * R2D * 0.3 + rand() * 2]);
+      if (t >= nextGps) {
+        nextGps += 1000;
+        const lat = lat0 + y / 111320 + rand() * 0.00002, lon = lon0 + x / (111320 * Math.cos(lat0 * D2R)) + rand() * 0.00002;
+        R.onGps(t, lat, lon, alt + rand() * 2, Math.max(0, v + rand() * 0.3), v > 1 ? ((th * R2D) % 360 + 360) % 360 : -1, 4 + Math.abs(rand()) * 4);
+      }
+    }
+  }
+  const r = R.finish(); r.name = 'Ukázková jízda'; r.demo = true; r.start = t0; r.truthLean = truth;
+  return r;
+}
+async function makeDemo() {
+  const r = simulateRide();
+  await DB.put(r); toast('Ukázková jízda přidána');
+  renderHome(); openDetail(r.id);
+}
+window.__moto = { simulateRide, computeStats, Recorder, rec: () => rec };
+
+/* ---------- boot ---------- */
+(async () => {
+  try {
+    const all = await DB.all();
+    for (const r of all.filter(r => r.inProgress)) {      // a ride the phone killed: keep what was recorded
+      if (r.gps.length < 2) { await DB.del(r.id); continue; }
+      r.inProgress = false; r.end = r.gps[r.gps.length - 1][0]; r.stats = computeStats(r); r.name = r.name || defaultName(r.start);
+      await DB.put(r); toast('Obnovena přerušená jízda');
+    }
+  } catch {}
+  renderHome();
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+})();
+}
