@@ -848,25 +848,49 @@ async function replan() {
   } catch (e) { if (seq === planS.seq) $('pSum').textContent = 'Chyba: ' + e.message; }
 }
 {
+  // live suggestions from Photon; Nominatim as a fallback (only on explicit search, per its usage policy)
   let h = null, qseq = 0;
+  const tmo = (url, ms = 7000) => { const c = new AbortController(), t = setTimeout(() => c.abort(), ms); return fetch(url, { signal: c.signal }).finally(() => clearTimeout(t)); };
+  const photon = async v => {
+    const bias = planS.me ? `&lat=${planS.me.lat}&lon=${planS.me.lon}` : '&lat=49.8&lon=15.5';
+    const res = await tmo(`${PHOTON}?q=${encodeURIComponent(v)}&limit=6${bias}`);
+    if (!res.ok) throw new Error('Photon ' + res.status);
+    const j = await res.json();
+    return (j.features || []).map(f => { const p = f.properties || {}, [lon, lat] = f.geometry.coordinates;
+      const name = p.name || [p.street, p.housenumber].filter(Boolean).join(' ') || p.city || 'Místo';
+      const sub = [p.name && p.street ? [p.street, p.housenumber].filter(Boolean).join(' ') : '', p.city || p.county, p.country].filter(Boolean).join(', ');
+      return { lat, lon, name, sub }; });
+  };
+  const nominatim = async v => {
+    const vb = planS.me ? `&viewbox=${planS.me.lon - 1.5},${planS.me.lat + 1},${planS.me.lon + 1.5},${planS.me.lat - 1}` : '';
+    const res = await tmo(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=6&accept-language=cs&q=${encodeURIComponent(v)}${vb}`);
+    if (!res.ok) throw new Error('Nominatim ' + res.status);
+    return (await res.json()).map(x => { const parts = (x.display_name || '').split(', ');
+      return { lat: +x.lat, lon: +x.lon, name: x.name || parts[0] || 'Místo', sub: parts.slice(x.name ? 1 : 1, 4).join(', ') }; });
+  };
+  const show_ = items => {
+    $('sugg').innerHTML = items.length ? items.map((it, i) => `<button type="button" data-i="${i}">${esc(it.name)}<small>${esc(it.sub)}</small></button>`).join('') : '<p class="sub">Nic nenalezeno. Zkus jiný název nebo klepni do mapy.</p>';
+    $('sugg').querySelectorAll('button').forEach(b => b.onclick = () => addWp(items[+b.dataset.i]));
+  };
+  const run = async (v, explicit) => {
+    const my = ++qseq; let items = [], err = '';
+    try { items = await photon(v); } catch (e) { err = e.name === 'AbortError' ? 'Photon neodpověděl' : e.message; }
+    if (my !== qseq) return;
+    if (!items.length && (explicit || err)) {
+      if (!explicit) { $('sugg').innerHTML = '<p class="sub">Klepni na Hledat.</p>'; return; }
+      $('sugg').innerHTML = '<p class="sub">Hledám…</p>';
+      try { items = await nominatim(v); err = ''; } catch (e) { err += ' · ' + (e.name === 'AbortError' ? 'Nominatim neodpověděl' : e.message); }
+      if (my !== qseq) return;
+    }
+    if (!items.length && err) { $('sugg').innerHTML = `<p class="sub">Hledání nefunguje (${esc(err)}). Zkontroluj internet, nebo klepni do mapy.</p>`; return; }
+    show_(items);
+  };
   $('q').oninput = () => {
     clearTimeout(h); const v = $('q').value.trim();
     if (v.length < 3) { $('sugg').innerHTML = ''; return; }
-    h = setTimeout(async () => {
-      const my = ++qseq;
-      try {
-        const bias = planS.me ? `&lat=${planS.me.lat}&lon=${planS.me.lon}` : '&lat=49.8&lon=15.5';
-        const j = await (await fetch(`${PHOTON}?q=${encodeURIComponent(v)}&limit=6${bias}`)).json();
-        if (my !== qseq) return;
-        const items = (j.features || []).map(f => { const p = f.properties, [lon, lat] = f.geometry.coordinates;
-          const name = p.name || [p.street, p.housenumber].filter(Boolean).join(' ') || p.city || 'Místo';
-          const sub = [p.name && p.street ? [p.street, p.housenumber].filter(Boolean).join(' ') : '', p.city || p.county, p.country].filter(Boolean).join(', ');
-          return { lat, lon, name, sub }; });
-        $('sugg').innerHTML = items.length ? items.map((it, i) => `<button data-i="${i}">${esc(it.name)}<small>${esc(it.sub)}</small></button>`).join('') : '<p class="sub">Nic nenalezeno</p>';
-        $('sugg').querySelectorAll('button').forEach(b => b.onclick = () => addWp(items[+b.dataset.i]));
-      } catch { $('sugg').innerHTML = '<p class="sub">Hledání teď nefunguje, zkontroluj internet.</p>'; }
-    }, 350);
+    h = setTimeout(() => run(v, false), 400);
   };
+  $('qForm').onsubmit = e => { e.preventDefault(); clearTimeout(h); const v = $('q').value.trim(); if (v.length >= 2) { $('q').blur(); run(v, true); } };
 }
 $('oHw').onchange = e => { settings.avoidHw = e.target.checked; saveSettings(); replan(); };
 $('oToll').onchange = e => { settings.avoidToll = e.target.checked; saveSettings(); replan(); };

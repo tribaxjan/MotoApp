@@ -267,7 +267,7 @@ input[type=range]{width:100%;accent-color:var(--acc);height:36px}
   <div class="top"><button class="icon" id="pBack" aria-label="Zpět"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M15 18l-6-6 6-6"/></svg></button><div class="grow" style="font:600 22px/1.1 'Barlow Condensed'">Navigovat</div></div>
   <div class="scrollv">
     <div id="wps"></div>
-    <div class="srch"><input type="search" id="q" placeholder="Kam pojedeš?" autocomplete="off" enterkeyhint="search"><div class="sub" id="qHint"></div><div id="sugg"></div></div>
+    <div class="srch"><form id="qForm" class="row" action="#"><input type="search" id="q" placeholder="Kam pojedeš?" autocomplete="off" autocorrect="off" enterkeyhint="search" class="grow"><button type="submit" style="min-height:52px;background:var(--cyan);color:#062320">Hledat</button></form><div class="sub" id="qHint"></div><div id="sugg"></div></div>
     <label class="opt">Vyhnout se dálnicím<input type="checkbox" class="sw" id="oHw"></label>
     <label class="opt">Vyhnout se placeným úsekům<input type="checkbox" class="sw" id="oToll"></label>
     <div class="pmap" id="pMap"></div>
