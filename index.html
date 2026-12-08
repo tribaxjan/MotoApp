@@ -62,6 +62,27 @@ h2{font:600 22px/1.1 "Barlow Condensed",sans-serif;margin:26px 0 10px}
 .paused-banner{margin:8px auto 0;display:none;background:#f5c54222;color:#f5c542;border-radius:99px;padding:6px 14px;font-weight:600;width:max-content}
 .paused .paused-banner{display:block}
 .paused .speedo .v{opacity:.45}
+.lmap{display:none;position:relative;flex:1;min-height:200px;margin:10px 16px 0;border-radius:22px;overflow:hidden;background:#12151a}
+#lMap{position:absolute;left:50%;top:50%;transition:transform 1s linear}
+#lMap .leaflet-control-attribution{display:none}
+.lspd{position:absolute;left:10px;top:10px;z-index:500;padding:6px 14px;text-align:center;pointer-events:none}
+.lspd b{display:block;font:700 54px/1 "Barlow Condensed"}
+.lspd span{font-size:12px;color:var(--dim)}
+.lbtns{position:absolute;right:10px;top:10px;z-index:500}
+.lbtns .icon{font:700 17px "Barlow Condensed";border-radius:50%;padding:0}
+.lpause{display:none;position:absolute;left:50%;bottom:10px;transform:translateX(-50%);z-index:500;background:#f5c542;color:#1a1400;border-radius:99px;padding:5px 14px;font-weight:600;font-size:14px;white-space:nowrap}
+.withmap .lmap{display:block}
+.withmap .speedo{display:none}
+.withmap.paused .lpause{display:block}
+.withmap .gauges{grid-template-columns:minmax(0,1fr) 84px}
+.withmap .lean svg{max-height:96px}
+.withmap .lean .lr{font-size:12px}
+.withmap .gbar .track{min-height:60px}
+.withmap .rstats .tile{padding:8px 12px}.withmap .rstats .tile b{font-size:22px}
+.withmap .rbtns button{min-height:54px}
+#mapTgl.on{background:var(--acc);color:#140a05}
+.rider{width:34px;height:34px;margin:-17px 0 0 -17px}
+.rider svg{width:34px;height:34px;filter:drop-shadow(0 2px 4px #000a)}
 .gauges{display:grid;grid-template-columns:minmax(0,1fr) 92px;gap:10px;padding:8px 16px}
 .lean{background:var(--panel);border-radius:20px;padding:8px 8px 10px;text-align:center}
 .lean svg{width:100%;height:auto;display:block}
@@ -155,7 +176,12 @@ input[type=range]{width:100%;accent-color:var(--acc);height:36px}
 
 <!-- RECORD -->
 <section class="view" id="rec">
-  <div class="rtop"><span class="pill" id="gpsPill"><i class="dot"></i><span id="gpsTxt">Hledám GPS</span></span><span class="pill num" id="clock">0:00:00</span></div>
+  <div class="rtop"><span class="pill" id="gpsPill"><i class="dot"></i><span id="gpsTxt">Hledám GPS</span></span><button class="pill" id="mapTgl" style="min-height:32px;padding:5px 12px">Mapa</button><span class="pill num" id="clock">0:00:00</span></div>
+  <div class="lmap" id="lWrap"><div id="lMap"></div>
+    <div class="lspd glass"><b class="num" id="spd2">0</b><span>km/h</span></div>
+    <div class="lbtns"><button class="icon glass" id="lNorth" aria-label="Orientace mapy">N</button></div>
+    <div class="lpause" id="lPause">Automatická pauza</div>
+  </div>
   <div class="speedo"><div class="v num" id="spd">0</div><div class="u">km/h</div><div class="paused-banner" id="pauseTxt">Automatická pauza</div></div>
   <div class="gauges">
     <div class="lean">

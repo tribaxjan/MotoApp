@@ -10,7 +10,7 @@ const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
 };
-const settings = Object.assign({ autoPause: true, pauseKmh: 4, resumeKmh: 8, calib: true }, LS.get('moto.settings', {}));
+const settings = Object.assign({ autoPause: true, pauseKmh: 4, resumeKmh: 8, calib: true, liveMap: true, headUp: true }, LS.get('moto.settings', {}));
 const saveSettings = () => LS.set('moto.settings', settings);
 const defaultCal = () => ({ u: null, f: [0, 0, 0], fN: 0, sAcc: 0, sN: 0, sgn: -1 });
 let cal = Object.assign(defaultCal(), LS.get('moto.cal', {}));
@@ -300,7 +300,58 @@ const onPos = p => {
   if (!rec) return;
   const c = p.coords;
   rec.onGps(Date.now(), c.latitude, c.longitude, c.altitude, c.speed, c.heading, c.accuracy);
+  liveUpdate(c.latitude, c.longitude, c.accuracy);
 };
+
+/* ---------- live map while riding: heading-up, looks ahead, zoom follows speed ---------- */
+const live = { map: null, track: null, rider: null, ang: 0, head: 0, has: false };
+const riderSvg = '<svg viewBox="0 0 34 34"><circle cx="17" cy="17" r="15" fill="#ff5a1f" stroke="#fff" stroke-width="3"/><path d="M17 7l7 17-7-4-7 4z" fill="#fff"/></svg>';
+function sizeLive() {
+  const w = $('lWrap'), m = $('lMap'), d = Math.ceil(Math.hypot(w.clientWidth, w.clientHeight)) + 4;
+  m.style.width = m.style.height = d + 'px'; m.style.marginLeft = m.style.marginTop = -d / 2 + 'px';
+  if (live.map) live.map.invalidateSize({ animate: false });
+}
+function liveMapInit(reset) {
+  $('rec').classList.toggle('withmap', settings.liveMap);
+  $('mapTgl').classList.toggle('on', settings.liveMap);
+  $('lNorth').textContent = settings.headUp ? '↑' : 'N';
+  if (!settings.liveMap) return;
+  if (!window.L) { $('lMap').innerHTML = '<p class="sub" style="padding:60px 20px;text-align:center">Mapa potřebuje internet</p>'; return; }
+  sizeLive();
+  if (!live.map) {
+    live.map = L.map($('lMap'), { zoomControl: false, attributionControl: false, dragging: false, touchZoom: false, scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, zoomSnap: 0.25, fadeAnimation: false });
+    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { maxZoom: 19, subdomains: 'abcd', keepBuffer: 4 }).addTo(live.map);
+    live.map.setView([49.8, 15.5], 7);
+    live.track = L.polyline([], { color: '#ff5a1f', weight: 5, opacity: .9 }).addTo(live.map);
+    live.rider = L.marker([49.8, 15.5], { icon: L.divIcon({ className: 'rider', html: riderSvg, iconSize: null }), interactive: false, zIndexOffset: 1000 });
+  }
+  if (reset) { live.track.setLatLngs([]); live.has = false; live.ang = 0; live.rider.remove(); }
+  live.map.invalidateSize({ animate: false });
+  rotateLive();
+}
+function rotateLive() {
+  const target = settings.headUp ? -live.head : 0;
+  live.ang += ((target - live.ang + 540) % 360) - 180;     // shortest way round
+  $('lMap').style.transform = `rotate(${live.ang}deg)`;
+  const el = live.rider && live.rider.getElement(); if (el) el.firstChild.style.transform = `rotate(${live.head}deg)`;
+}
+function liveUpdate(lat, lon, acc) {
+  if (!rec || !settings.liveMap || !live.map || acc > 50) return;
+  const v = rec.v, kmh = v * 3.6, ll = L.latLng(lat, lon);
+  if (rec.last && rec.last.head != null && v > 2) live.head = rec.last.head * R2D;
+  if (!live.has) { live.rider.addTo(live.map); live.has = true; }
+  live.rider.setLatLng(ll);
+  if (!rec.paused) live.track.addLatLng(ll);
+  const z = kmh < 25 ? 17 : kmh < 60 ? 16 : kmh < 100 ? 15.25 : 14.5;
+  const off = $('lWrap').clientHeight * 0.28, h = live.head * D2R;       // look ahead: rider sits low, road ahead fills the map
+  const p = live.map.project(ll, z).add(L.point(Math.sin(h) * off, -Math.cos(h) * off));
+  const c = live.map.unproject(p, z), first = live.map.getZoom() < 10;
+  live.map.setView(c, z, first ? { animate: false } : { animate: true, pan: { animate: true, duration: 0.95, easeLinearity: 1 } });
+  rotateLive();
+}
+$('mapTgl').onclick = () => { settings.liveMap = !settings.liveMap; saveSettings(); liveMapInit(false); };
+$('lNorth').onclick = () => { settings.headUp = !settings.headUp; saveSettings(); liveMapInit(false); };
+window.addEventListener('resize', () => { if (rec && settings.liveMap) sizeLive(); });
 
 async function startRide() {
   const motionOK = await requestMotion();       // must be inside the tap on iPhone
@@ -312,7 +363,7 @@ async function startRide() {
   window.addEventListener('devicemotion', onMotion);
   watchId = navigator.geolocation.watchPosition(onPos, err => { $('gpsTxt').textContent = err.code === 1 ? 'GPS zakázána' : 'GPS chyba'; if (err.code === 1) toast('Povol polohu: Nastavení › Soukromí › Polohové služby'); }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
   await keepAwake();
-  show('rec'); drawTicks();
+  show('rec'); drawTicks(); liveMapInit(true);
   if (rec.phase === 'calib') $('calib').classList.add('on');
   tickH = setInterval(tick, 150);
   saveH = setInterval(() => DB.put(rec.ride).catch(() => {}), 15000);
@@ -327,7 +378,7 @@ function tick() {
   $('gpsTxt').textContent = acc > 900 ? 'Hledám GPS' : 'GPS ±' + Math.round(acc) + ' m';
   const r = rec.ride;
   $('clock').textContent = fT(r.moving);
-  $('spd').textContent = rec.paused ? 0 : Math.round(rec.v * 3.6);
+  $('spd').textContent = $('spd2').textContent = rec.paused ? 0 : Math.round(rec.v * 3.6);
   const lean = rec.paused ? 0 : clamp(rec.lean, -65, 65);
   $('needle').setAttribute('transform', `rotate(${lean * 1.3846} 120 120)`); // 65° on gauge = 90° on dial
   $('leanNow').textContent = Math.abs(Math.round(lean)) + '°';
@@ -635,7 +686,7 @@ async function makeDemo() {
   await DB.put(r); toast('Ukázková jízda přidána');
   renderHome(); openDetail(r.id);
 }
-window.__moto = { simulateRide, computeStats, Recorder, rec: () => rec };
+window.__moto = { simulateRide, computeStats, Recorder, rec: () => rec, live };
 
 /* ---------- boot ---------- */
 (async () => {
