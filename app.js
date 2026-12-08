@@ -320,7 +320,7 @@ function liveMapInit(reset) {
   sizeLive();
   if (!live.map) {
     live.map = L.map($('lMap'), { zoomControl: false, attributionControl: false, dragging: false, touchZoom: false, scrollWheelZoom: false, doubleClickZoom: false, boxZoom: false, keyboard: false, zoomSnap: 0.25, fadeAnimation: false });
-    L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { maxZoom: 19, subdomains: 'abcd', keepBuffer: 4 }).addTo(live.map);
+    tiles({ keepBuffer: 4 }).addTo(live.map);
     live.map.setView([49.8, 15.5], 7);
     live.track = L.polyline([], { color: '#ff5a1f', weight: 5, opacity: .9 }).addTo(live.map);
     live.rider = L.marker([49.8, 15.5], { icon: L.divIcon({ className: 'rider', html: riderSvg, iconSize: null }), interactive: false, zIndexOffset: 1000 });
@@ -446,10 +446,12 @@ function routeLayer(r, map) {
   if (r.stats.maxVi >= 0) pin(g[r.stats.maxVi], '#ff5a1f', 'Max ' + Math.round(r.stats.maxV) + ' km/h');
   return grp;
 }
+// OpenStreetMap tiles, darkened with a CSS filter (.dark-tiles) to match the app
+function tiles(o) { return L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', Object.assign({ maxZoom: 19, className: 'dark-tiles' }, o)); }
 function makeMap(el) {
   if (!window.L) { el.innerHTML = '<p class="sub" style="padding:20px">Mapa se načte, až bude internet.</p>'; return null; }
   const m = L.map(el, { zoomControl: false, attributionControl: true });
-  L.tileLayer('https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png', { maxZoom: 19, subdomains: 'abcd', attribution: '© OpenStreetMap, © CARTO' }).addTo(m);
+  tiles({ attribution: '© <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a>' }).addTo(m);
   return m;
 }
 
@@ -482,7 +484,7 @@ async function openDetail(id) {
     const tl = timeline(r), xs = tl.sx;
     const at = i => { const p = posAt(r, tl, tl.sx[i]); if (dMap && p) { if (!hoverMk) hoverMk = L.circleMarker(p, { radius: 8, color: '#fff', weight: 3, fillColor: '#ff5a1f', fillOpacity: 1 }).addTo(dMap); hoverMk.setLatLng(p); } };
     chart($('cSpd'), xs, r.s.map(x => x[1]), { col: '#ff5a1f', unit: 'km/h', fmt: v => Math.round(v), min: 0, onPick: at });
-    chart($('cLean'), xs, r.s.map(x => x[2]), { col: '#2fd3c7', unit: '°', fmt: v => (v < 0 ? 'L ' : v > 0 ? 'P ' : '') + Math.abs(Math.round(v)), sym: true, idle: (a, b) => `vlevo max <b>${Math.round(-b)}°</b> · vpravo max <b>${Math.round(a)}°</b> · nahoře vpravo`, onPick: at });
+    chart($('cLean'), xs, r.s.map(x => x[2]), { col: '#2fd3c7', unit: '°', fmt: v => { const n = Math.round(v); return (n < 0 ? 'L ' : n > 0 ? 'P ' : '') + Math.abs(n); }, sym: true, idle: (a, b) => `vlevo max <b>${Math.round(-b)}°</b> · vpravo max <b>${Math.round(a)}°</b> · nahoře vpravo`, onPick: at });
     chart($('cG'), xs, r.s.map(x => x[3]), { col: '#7bd88f', neg: '#ff3b5c', unit: 'g', fmt: v => v.toFixed(2), sym: true, idle: (a, b) => `zrychlení <b>${a.toFixed(2)} g</b> · brzdění <b>${(-b).toFixed(2)} g</b>`, onPick: at });
     const ga = r.gps.filter(p => p[3] != null);
     if (ga.length > 1) chart($('cAlt'), ga.map(p => tl.map(p[0])), ga.map(p => p[3]), { col: '#c7ccd3', unit: 'm', fmt: v => Math.round(v) });
@@ -517,6 +519,7 @@ function chart(box, xs, ys, o) {
   const x0 = xs[0], x1 = xs[xs.length - 1] || 1;
   const idle = o.idle ? o.idle(Math.max(...ys), Math.min(...ys)) : `max <b>${o.fmt(Math.max(...ys))}</b> ${o.unit}`;
   let pick = -1;
+  if (o.reg) o.reg.push({ setX: X => { pick = X == null ? -1 : bs(xs, X); draw(); lab.innerHTML = pick < 0 ? idle : `<b>${o.fmt(ys[pick])}</b> ${o.unit}`; } });
   const draw = () => {
     const W = box.clientWidth, H = box.clientHeight, dpr = devicePixelRatio || 1;
     cv.width = W * dpr; cv.height = H * dpr;
@@ -539,11 +542,64 @@ function chart(box, xs, ys, o) {
     const rc = box.getBoundingClientRect(), X = x0 + clamp((e.clientX - rc.left - 10) / (rc.width - 20), 0, 1) * (x1 - x0);
     pick = bs(xs, X); draw();
     lab.innerHTML = `<b>${o.fmt(ys[pick])}</b> ${o.unit} · ${fT((xs[pick] - x0) / 1000)}`;
-    o.onPick && o.onPick(pick);
+    o.onPick && o.onPick(pick, xs[pick]);
   };
   box.onpointermove = move; box.onpointerdown = move;
-  box.onpointerleave = () => { pick = -1; draw(); lab.innerHTML = idle; };
+  if (!o.keep) box.onpointerleave = () => { pick = -1; draw(); lab.innerHTML = idle; };
 }
+
+
+/* ---------- analysis: charts and map linked by one cursor ---------- */
+let aMap = null, aLayer = null, aMk = null, aSel = null;
+function openAnalysis() {
+  const r = cur; if (!r || r.s.length < 2) return;
+  show('anal'); $('aName').textContent = r.name;
+  const tl = timeline(r), reg = [];
+  const cum = [0]; for (let k = 1; k < r.gps.length; k++) cum.push(cum[k - 1] + (r.gps[k][6] === r.gps[k - 1][6] ? hav(r.gps[k - 1][1], r.gps[k - 1][2], r.gps[k][1], r.gps[k][2]) : 0));
+  const sel = (X, from) => {
+    reg.forEach(c => c !== from && c.setX(X));
+    const i = bs(tl.sx, X), s = r.s[i], gi = bs(tl.gx, X), g = r.gps[gi];
+    const cell = (v, l, col) => `<div><b class="num"${col ? ` style="color:${col}"` : ''}>${v}</b><span>${l}</span></div>`;
+    $('aRead').innerHTML = cell(fT(X / 1000), 'čas') + cell(fKm(cum[gi] || 0), 'km') + cell(Math.round(s[1]), 'km/h', speedColor(s[1])) +
+      cell((s[2] < -1 ? 'L ' : s[2] > 1 ? 'P ' : '') + Math.abs(Math.round(s[2])) + '°', 'náklon', 'var(--cyan)') +
+      cell(Math.abs(s[3]).toFixed(2), s[3] < -0.05 ? 'brzdění g' : s[3] > 0.05 ? 'zrychl. g' : 'g', s[3] < -0.05 ? 'var(--red)' : s[3] > 0.05 ? 'var(--green)' : '') +
+      cell(g && g[3] != null ? Math.round(g[3]) : '–', 'm n. m.');
+    const p = posAt(r, tl, X);
+    if (aMap && p) { aMk.setLatLng(p).addTo(aMap); if (aMap.getZoom() < 15) aMap.setView(p, 15, { animate: false }); else aMap.panTo(p, { animate: false }); }
+  };
+  aSel = sel;
+  const xs = tl.sx, pick = (i, X) => sel(X, null);
+  const mk = (id, ys, o, xx) => { const before = reg.length; chart($(id), xx || xs, ys, Object.assign({ reg, keep: true, onPick: (i, X) => sel(X, reg[before]) }, o)); };
+  mk('aSpd', r.s.map(x => x[1]), { col: '#ff5a1f', unit: 'km/h', fmt: v => Math.round(v), min: 0 });
+  mk('aLean', r.s.map(x => x[2]), { col: '#2fd3c7', unit: '°', fmt: v => { const n = Math.round(v); return (n < 0 ? 'L ' : n > 0 ? 'P ' : '') + Math.abs(n); }, sym: true });
+  mk('aG', r.s.map(x => x[3]), { col: '#7bd88f', neg: '#ff3b5c', unit: 'g', fmt: v => v.toFixed(2), sym: true });
+  const ga = r.gps.filter(p => p[3] != null);
+  if (ga.length > 1) mk('aAlt', ga.map(p => p[3]), { col: '#c7ccd3', unit: 'm', fmt: v => Math.round(v) }, ga.map(p => tl.map(p[0])));
+  requestAnimationFrame(() => {
+    if (!aMap) {
+      aMap = makeMap($('aMap'));
+      if (aMap) {
+        aMk = L.circleMarker([0, 0], { radius: 9, color: '#fff', weight: 3, fillColor: '#ff5a1f', fillOpacity: 1 });
+        aMap.on('click', e => {     // tap the route: jump the charts there
+          const g = cur.gps; let bi = 0, bd = Infinity;
+          for (let k = 0; k < g.length; k++) { const d = (g[k][1] - e.latlng.lat) ** 2 + ((g[k][2] - e.latlng.lng) * 0.65) ** 2; if (d < bd) { bd = d; bi = k; } }
+          aSel && aSel(timeline(cur).gx[bi], null);
+        });
+      }
+    }
+    if (aMap) {
+      aMap.invalidateSize();
+      if (aLayer) aLayer.remove();
+      aLayer = routeLayer(r, aMap);
+      aMap.fitBounds(aLayer.getBounds(), { padding: [20, 20] });
+      aLayer.addTo(aMap);
+      aMk.remove();
+    }
+    $('aRead').innerHTML = '<p class="sub" style="grid-column:1/-1;margin:4px 0;text-align:center">Jeď prstem po grafu, nebo klepni na trasu v mapě</p>';
+  });
+}
+$('anaBtn').onclick = openAnalysis;
+$('aBack').onclick = () => show('detail');
 
 /* ---------- replay ---------- */
 let rMap = null, rRoute = null, rDone = null, rMk = null, play = { x: 0, on: false, sp: 20, follow: true, last: 0, tl: null, r: null };

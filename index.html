@@ -123,6 +123,12 @@ h2{font:600 22px/1.1 "Barlow Condensed",sans-serif;margin:26px 0 10px}
 .acts{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-top:16px}
 .acts .pri{background:var(--acc);color:#140a05;grid-column:span 2;min-height:58px;font-size:19px}
 .danger{color:var(--red)}
+.amap{height:38vh;min-height:220px;margin:0 16px;border-radius:20px;overflow:hidden;background:#12151a;flex:none}
+.aread{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:4px;margin:8px 16px;background:var(--panel);border-radius:16px;padding:8px 6px;text-align:center;flex:none;min-height:58px;align-items:center}
+.aread b{display:block;font:700 21px/1.05 "Barlow Condensed";white-space:nowrap}
+.aread span{font-size:11px;color:var(--dim);white-space:nowrap}
+#anal .chart{height:130px;margin-bottom:8px}
+.dark-tiles{filter:invert(1) hue-rotate(180deg) brightness(.92) contrast(.9) saturate(.5)}
 .legend{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--dim);margin-top:6px}
 .legend i{flex:1;height:6px;border-radius:3px;background:linear-gradient(90deg,#2fd3c7,#7bd88f,#f5c542,#ff5a1f,#ff3b5c)}
 /* replay */
@@ -217,7 +223,7 @@ input[type=range]{width:100%;accent-color:var(--acc);height:36px}
   <div class="scrollv">
     <div class="map" id="dMap"></div>
     <div class="legend"><span>pomalu</span><i></i><span>rychle</span></div>
-    <div class="acts" style="margin-top:12px"><button class="pri" id="playBtn">▶ Přehrát jízdu</button></div>
+    <div class="acts" style="margin-top:12px"><button class="pri" id="playBtn" style="grid-column:auto">▶ Přehrát</button><button class="pri" id="anaBtn" style="grid-column:auto;background:var(--cyan)">Analýza</button></div>
     <div class="stats" id="dStats"></div>
     <h2>Rychlost</h2><div class="chart" id="cSpd"></div>
     <h2>Náklon</h2><div class="chart" id="cLean"></div>
@@ -225,6 +231,16 @@ input[type=range]{width:100%;accent-color:var(--acc);height:36px}
     <h2>Nadmořská výška</h2><div class="chart" id="cAlt"></div>
     <h2>Čas v náklonu</h2><div class="hist" id="hist"></div>
     <div class="acts"><button id="gpxBtn">Export GPX</button><button id="jsonBtn">Export dat</button><button class="danger" id="delBtn" style="grid-column:span 2">Smazat jízdu</button></div>
+  </div>
+</section>
+
+<!-- ANALYSIS -->
+<section class="view" id="anal">
+  <div class="top"><button class="icon" id="aBack" aria-label="Zpět"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M15 18l-6-6 6-6"/></svg></button><div class="grow"><div style="font:600 22px/1.1 'Barlow Condensed'">Analýza jízdy</div><div class="sub" id="aName"></div></div></div>
+  <div class="amap" id="aMap"></div>
+  <div class="aread" id="aRead"></div>
+  <div class="scrollv" style="padding-top:4px">
+    <div class="chart" id="aSpd"></div><div class="chart" id="aLean"></div><div class="chart" id="aG"></div><div class="chart" id="aAlt"></div>
   </div>
 </section>
 
