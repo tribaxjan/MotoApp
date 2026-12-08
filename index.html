@@ -138,6 +138,11 @@ h2{font:600 22px/1.1 "Barlow Condensed",sans-serif;margin:26px 0 10px}
 .wp i{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font:700 14px "Barlow Condensed";font-style:normal;background:var(--panel2)}
 .wp.me i{background:var(--green);color:#06210d}.wp.dest i{background:var(--red);color:#fff}
 .wp span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wp span small{display:block;font-size:12px;color:var(--dim);overflow:hidden;text-overflow:ellipsis}
+.wp.flash{animation:flash .9s ease-out}
+@keyframes flash{from{background:#2fd3c755}to{background:var(--panel)}}
+.wpm{width:28px;height:28px;margin:-14px 0 0 -14px;border-radius:50%;display:grid;place-items:center;background:#f5c542;color:#1a1400;font:700 15px "Barlow Condensed",sans-serif;border:3px solid #0e1013;box-shadow:0 2px 6px #000a}
+.wpm.dest{background:#ff3b5c;color:#fff}
 .wp button{min-height:40px;width:40px;padding:0;background:transparent;color:var(--dim);flex:none}
 .wp button:disabled{opacity:.2}
 .srch{margin:10px 0}
@@ -303,6 +308,6 @@ input[type=range]{width:100%;accent-color:var(--acc);height:36px}
 <div class="toast" id="toast"></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="app.js?v=8"></script>
+<script src="app.js?v=9"></script>
 </body>
 </html>

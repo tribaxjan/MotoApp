@@ -1,6 +1,6 @@
 // Offline cache: app shell + libraries; map tiles cached as you view them.
-const V = 'moto-v8';
-const SHELL = ['./', 'index.html', 'app.js?v=8', 'manifest.webmanifest', 'icon-192.png', 'icon-180.png',
+const V = 'moto-v9';
+const SHELL = ['./', 'index.html', 'app.js?v=9', 'manifest.webmanifest', 'icon-192.png', 'icon-180.png',
   'https://unpkg.com/leaflet@1.9.4/dist/leaflet.css', 'https://unpkg.com/leaflet@1.9.4/dist/leaflet.js'];
 self.addEventListener('install', e => { e.waitUntil(caches.open(V).then(c => c.addAll(SHELL)).then(() => self.skipWaiting())); });
 self.addEventListener('activate', e => { e.waitUntil(caches.keys().then(ks => Promise.all(ks.filter(k => k !== V && k !== 'moto-tiles').map(k => caches.delete(k)))).then(() => self.clients.claim())); });

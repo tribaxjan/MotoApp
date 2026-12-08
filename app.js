@@ -1,7 +1,7 @@
 'use strict';
 {
 const $ = id => document.getElementById(id);
-const VERSION = 8;
+const VERSION = 9;
 window.addEventListener('error', e => { try { const t = document.getElementById('toast'); t.textContent = 'Chyba: ' + e.message; t.classList.add('on'); setTimeout(() => t.classList.remove('on'), 6000); } catch {} });
 const G = 9.81, D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -812,7 +812,7 @@ function openPlan() {
       planS.pMap = makeMap($('pMap'));
       if (planS.pMap) {
         planS.pMap.setView([49.8, 15.5], 7);
-        planS.pMap.on('click', e => addWp({ lat: e.latlng.lat, lon: e.latlng.lng, name: 'Bod na mapě' }));
+        planS.pMap.on('click', e => { const p = { lat: e.latlng.lat, lon: e.latlng.lng, name: 'Hledám adresu…', sub: e.latlng.lat.toFixed(4) + ', ' + e.latlng.lng.toFixed(4) }; addWp(p); nameFor(p); });
       }
     }
     planS.pMap && planS.pMap.invalidateSize();
@@ -821,20 +821,44 @@ function openPlan() {
 function renderWps() {
   const w = planS.wps, n = w.length;
   const up = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 15l6-6 6 6"/></svg>';
-  $('wps').innerHTML = `<div class="wp me"><i>●</i><span>Moje poloha</span></div>` + w.map((p, i) => `<div class="wp ${i === n - 1 ? 'dest' : ''}"><i>${i === n - 1 ? 'C' : i + 1}</i><span>${esc(p.name)}</span>` +
+  $('wps').innerHTML = `<div class="wp me"><i>●</i><span>Moje poloha</span></div>` + w.map((p, i) => `<div class="wp ${i === n - 1 ? 'dest' : ''}"><i>${i === n - 1 ? 'C' : i + 1}</i><span>${esc(p.name)}${p.sub ? `<small>${esc(p.sub)}</small>` : ''}</span>` +
     (n > 1 ? `<button data-mv="${i}" data-d="-1" aria-label="Posunout výš" ${i === 0 ? 'disabled' : ''}>${up}</button><button data-mv="${i}" data-d="1" aria-label="Posunout níž" ${i === n - 1 ? 'disabled' : ''} style="transform:scaleY(-1)">${up}</button>` : '') +
     `<button data-i="${i}" aria-label="Odebrat">✕</button></div>`).join('') +
     (n > 2 ? '<button id="wpRev" style="width:100%;min-height:40px;margin-bottom:6px;background:transparent;color:var(--dim);font-weight:500">⇅ Otočit pořadí zastávek a cíle</button>' : '');
-  $('wps').querySelectorAll('[data-i]').forEach(b => b.onclick = () => { planS.wps.splice(+b.dataset.i, 1); renderWps(); replan(); });
-  $('wps').querySelectorAll('[data-mv]').forEach(b => b.onclick = () => { const i = +b.dataset.mv, j = i + +b.dataset.d; [w[i], w[j]] = [w[j], w[i]]; renderWps(); replan(); });
-  if ($('wpRev')) $('wpRev').onclick = () => { w.reverse(); renderWps(); replan(); };
+  $('wps').querySelectorAll('[data-i]').forEach(b => b.onclick = () => { planS.wps.splice(+b.dataset.i, 1); renderWps(); drawPlanPins(); replan(); });
+  $('wps').querySelectorAll('[data-mv]').forEach(b => b.onclick = () => { const i = +b.dataset.mv, j = i + +b.dataset.d; [w[i], w[j]] = [w[j], w[i]]; renderWps(); drawPlanPins(); replan(); const row = $('wps').querySelectorAll('.wp')[j + 1]; if (row) row.classList.add('flash'); });
+  if ($('wpRev')) $('wpRev').onclick = () => { w.reverse(); renderWps(); drawPlanPins(); replan(); };
   $('q').placeholder = n ? 'Přidat zastávku…' : 'Kam pojedeš?';
   $('qHint').textContent = n ? 'Nové místo se přidá jako zastávka před cíl.' : '';
+}
+async function nameFor(p) {   // reverse geocode a point tapped on the map
+  const get = async url => { const c = new AbortController(), t = setTimeout(() => c.abort(), 7000); try { const r = await fetch(url, { signal: c.signal }); if (!r.ok) throw 0; return await r.json(); } finally { clearTimeout(t); } };
+  const fromNom = get(`https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=17&accept-language=cs&lat=${p.lat}&lon=${p.lon}`).then(j => {
+    const a = j.address || {}, place = a.village || a.town || a.city || a.hamlet || a.suburb || a.municipality || '';
+    const road = [a.road, a.house_number].filter(Boolean).join(' ');
+    if (!place && !road && !j.name) throw 0;
+    return { name: j.name || road || place, sub: [j.name || road ? place : '', a.county || a.state].filter(Boolean).join(', ') };
+  });
+  const fromPh = get(`${PHOTON}reverse?lat=${p.lat}&lon=${p.lon}`).then(j => {
+    const q = (j.features || [])[0]; if (!q) throw 0; const x = q.properties;
+    return { name: x.name || [x.street, x.housenumber].filter(Boolean).join(' ') || x.city, sub: [x.city || x.county, x.country].filter(Boolean).join(', ') };
+  });
+  let res = null;
+  try { res = await Promise.any([fromNom, fromPh]); } catch {}
+  p.name = res && res.name ? res.name : 'Bod na mapě';
+  if (res && res.sub) p.sub = res.sub;
+  renderWps(); drawPlanPins();
+}
+function drawPlanPins() {
+  if (!planS.pMap || !window.L) return;
+  if (planS.pins) planS.pins.remove();
+  const n = planS.wps.length;
+  planS.pins = L.featureGroup(planS.wps.map((p, i) => L.marker([p.lat, p.lon], { icon: L.divIcon({ className: 'wpm' + (i === n - 1 ? ' dest' : ''), html: i === n - 1 ? 'C' : String(i + 1), iconSize: null }), title: p.name }))).addTo(planS.pMap);
 }
 function addWp(p) {
   const w = planS.wps;
   if (w.length) w.splice(w.length - 1, 0, p); else w.push(p);
-  $('q').value = ''; $('sugg').innerHTML = ''; renderWps(); replan();
+  $('q').value = ''; $('sugg').innerHTML = ''; renderWps(); drawPlanPins(); replan();
 }
 async function replan() {
   const seq = ++planS.seq;
@@ -849,7 +873,7 @@ async function replan() {
     planS.route = r; $('navGo').disabled = false;
     $('pSum').textContent = `${fDist(r.len)} · ${fDur(r.time)}`;
     if (planS.pMap) {
-      planS.pLayer = L.featureGroup([L.polyline(r.pts, { color: '#2fd3c7', weight: 6 }), ...planS.wps.map((p, i) => L.circleMarker([p.lat, p.lon], { radius: 7, color: '#0e1013', weight: 3, fillColor: i === planS.wps.length - 1 ? '#ff3b5c' : '#f5c542', fillOpacity: 1 }))]);
+      planS.pLayer = L.featureGroup([L.polyline(r.pts, { color: '#2fd3c7', weight: 6 }), ]);
       planS.pMap.fitBounds(planS.pLayer.getBounds(), { padding: [20, 20] });
       planS.pLayer.addTo(planS.pMap);
     }
