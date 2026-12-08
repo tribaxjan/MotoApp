@@ -1,7 +1,7 @@
 'use strict';
 {
 const $ = id => document.getElementById(id);
-const VERSION = 9;
+const VERSION = 10;
 window.addEventListener('error', e => { try { const t = document.getElementById('toast'); t.textContent = 'Chyba: ' + e.message; t.classList.add('on'); setTimeout(() => t.classList.remove('on'), 6000); } catch {} });
 const G = 9.81, D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -12,7 +12,7 @@ const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
 };
-const settings = Object.assign({ autoPause: true, pauseKmh: 4, resumeKmh: 8, calib: true, liveMap: true, headUp: true }, LS.get('moto.settings', {}));
+const settings = Object.assign({ autoPause: true, pauseKmh: 4, resumeKmh: 8, calib: true, liveMap: true, headUp: true, showGauges: false, curveAdv: false, curveG: 0.32 }, LS.get('moto.settings', {}));
 const saveSettings = () => LS.set('moto.settings', settings);
 const defaultCal = () => ({ u: null, f: [0, 0, 0], fN: 0, sAcc: 0, sN: 0, sgn: -1 });
 let cal = Object.assign(defaultCal(), LS.get('moto.cal', {}));
@@ -369,6 +369,7 @@ async function startRide(plan) {
   watchId = navigator.geolocation.watchPosition(onPos, err => { $('gpsTxt').textContent = err.code === 1 ? 'GPS zakázána' : 'GPS chyba'; if (err.code === 1) toast('Povol polohu: Nastavení › Soukromí › Polohové služby'); }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
   await keepAwake();
   show('rec'); drawTicks();
+  $('rec').classList.toggle('nogauges', !settings.showGauges); $('cadv').classList.remove('on');
   if (plan && !settings.liveMap) { settings.liveMap = true; saveSettings(); }
   liveMapInit(true);
   if (plan) navStart(plan); else navStop();
@@ -684,6 +685,10 @@ $('setBtn').onclick = () => sheet(`<h2 style="margin-top:0">Nastavení</h2>
   <label>Automatická pauza při zastavení<input type="checkbox" class="sw" id="sAP"></label>
   <label>Pauza pod<span class="row"><button class="icon" data-k="pauseKmh" data-d="-1">−</button><b class="num" id="vP" style="width:56px;text-align:center"></b><button class="icon" data-k="pauseKmh" data-d="1">+</button></span></label>
   <label>Kalibrace náklonu při každém startu<input type="checkbox" class="sw" id="sCal"></label>
+  <label>Náklon a g na obrazovce jízdy<input type="checkbox" class="sw" id="sGa"></label>
+  <label>Experimentální: rychlost do zatáček (v navigaci)<input type="checkbox" class="sw" id="sCv"></label>
+  <label>Styl doporučení<span class="seg row" id="sCvS"><button data-g="0.25">Opatrně</button><button data-g="0.32">Klidně</button><button data-g="0.42">Svižně</button></span></label>
+  <p>Doporučená rychlost se počítá jen z tvaru silnice v mapě. Nezná povrch, počasí, provoz ani značky, je to jen orientační pomůcka. Vždy jeď podle situace a předpisů.</p>
   <p>Náklon se počítá z gyroskopu a rychlosti. Směr jízdy a stranu otáčení se aplikace naučí sama během prvních zatáček; po přesunutí držáku zresetuj senzory.</p>
   <div class="btns"><button id="sReset">Resetovat kalibraci senzorů</button><button id="sDemo">Přidat ukázkovou jízdu</button><button id="sExp">Zálohovat všechny jízdy</button><label style="border:0;padding:0;display:block"><span class="sub">Obnovit ze zálohy</span><input type="file" id="sImp" accept=".json,application/json" style="margin-top:6px;color:var(--dim)"></label><button id="sOk" style="background:var(--acc);color:#140a05">Hotovo</button></div>`, () => {
   $('sAP').checked = settings.autoPause; $('sCal').checked = settings.calib;
@@ -692,6 +697,10 @@ $('setBtn').onclick = () => sheet(`<h2 style="margin-top:0">Nastavení</h2>
   $('sheetIn').querySelectorAll('[data-k]').forEach(b => b.onclick = e => { e.preventDefault(); settings.pauseKmh = clamp(settings.pauseKmh + +b.dataset.d, 1, 15); settings.resumeKmh = settings.pauseKmh * 2; upd(); saveSettings(); });
   $('sAP').onchange = e => { settings.autoPause = e.target.checked; saveSettings(); };
   $('sCal').onchange = e => { settings.calib = e.target.checked; saveSettings(); };
+  $('sGa').checked = settings.showGauges; $('sGa').onchange = e => { settings.showGauges = e.target.checked; saveSettings(); };
+  $('sCv').checked = settings.curveAdv; $('sCv').onchange = e => { settings.curveAdv = e.target.checked; saveSettings(); };
+  const segUpd = () => $('sCvS').querySelectorAll('button').forEach(b => b.classList.toggle('on', +b.dataset.g === settings.curveG));
+  segUpd(); $('sCvS').onclick = e => { const b = e.target.closest('button'); if (!b) return; e.preventDefault(); settings.curveG = +b.dataset.g; saveSettings(); segUpd(); };
   $('sReset').onclick = () => { cal = defaultCal(); saveCal(); toast('Kalibrace smazána'); };
   $('sDemo').onclick = () => { closeSheet(); makeDemo(); };
   $('sExp').onclick = async () => download('moto-jizdy-zaloha.json', JSON.stringify(await DB.all()), 'application/json');
@@ -967,8 +976,48 @@ function navDraw() {
   live.track.bringToFront();
 }
 function navStop() {
-  nav.on = false; $('rec').classList.remove('nav-on');
+  nav.on = false; $('rec').classList.remove('nav-on'); $('cadv').classList.remove('on');
   if (nav.layer) { nav.layer.remove(); nav.layer = null; }
+}
+/* experimental: advisory speed for the next bend, from the route's geometry only.
+   Radius from points 30 m either side (resampled every 10 m); speed = sqrt(a_lat * R), a_lat = chosen g. */
+function buildCurv(r) {
+  const P = r.pts, C = r.cum, step = 10, d = [], xy = [];
+  if (P.length < 2) return { d, R: [], s: [] };
+  const lat0 = P[0][0], kx = Math.cos(lat0 * D2R) * 111320, ky = 110540;
+  for (let x = 0, i = 0; x <= C[C.length - 1]; x += step) {
+    while (i < C.length - 2 && C[i + 1] < x) i++;
+    const seg = C[i + 1] - C[i] || 1, t = clamp((x - C[i]) / seg, 0, 1);
+    d.push(x); xy.push([(P[i][1] + (P[i + 1][1] - P[i][1]) * t) * kx, (P[i][0] + (P[i + 1][0] - P[i][0]) * t) * ky]);
+  }
+  const n = xy.length, R = new Array(n).fill(Infinity), sgn = new Array(n).fill(0), w = 3;
+  for (let k = w; k < n - w; k++) {
+    const [ax, ay] = xy[k - w], [bx, by] = xy[k], [cx, cy] = xy[k + w];
+    const cr = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax), a = Math.hypot(bx - ax, by - ay), b = Math.hypot(cx - bx, cy - by), c = Math.hypot(cx - ax, cy - ay);
+    if (Math.abs(cr) > 1e-6) { R[k] = a * b * c / (2 * Math.abs(cr)); sgn[k] = cr < 0 ? 1 : -1; }   // +1 = right-hander
+  }
+  const Rs = R.map((x, k) => k && k < n - 1 ? [R[k - 1], x, R[k + 1]].sort((p, q) => p - q)[1] : x);
+  return { d, R: Rs, s: sgn };
+}
+function curveAdvice(along, v) {
+  const el = $('cadv');
+  if (!settings.curveAdv || !nav.r) { el.classList.remove('on'); return; }
+  const cv = nav.r.cv || (nav.r.cv = buildCurv(nav.r));
+  const look = clamp(v * 14, 180, 600), k0 = Math.max(0, Math.floor(along / 10)), k1 = Math.min(cv.d.length - 1, Math.ceil((along + look) / 10));
+  const adv = R => Math.sqrt(settings.curveG * G * R) * 3.6;
+  let ks = -1;
+  for (let k = k0; k <= k1; k++) if (adv(cv.R[k]) < 85) { ks = k; break; }
+  if (ks < 0) { el.classList.remove('on'); return; }
+  let kmin = ks;                                  // tightest point of this bend
+  for (let k = ks; k < cv.d.length && k < ks + 40 && cv.R[k] < cv.R[kmin] * 2.5; k++) if (cv.R[k] < cv.R[kmin]) kmin = k;
+  const sp = Math.max(15, Math.round(adv(cv.R[kmin]) / 5) * 5), dist = Math.max(0, cv.d[ks] - along), kmh = v * 3.6;
+  const fast = kmh > sp + 5;
+  el.classList.add('on'); el.classList.toggle('fast', fast);
+  $('cV').textContent = sp;
+  $('cTxt').textContent = dist < 15 ? 'V zatáčce' : 'Zatáčka za ' + fDist(dist);
+  $('cIco').style.transform = cv.s[kmin] < 0 ? 'scaleX(-1)' : '';
+  const key = 'c' + Math.round(cv.d[kmin] / 50);
+  if (fast && dist > 20 && !nav.said[key]) { nav.said[key] = 1; speak('Zpomal, zatáčka ' + sp); }
 }
 function navBanner(dist, m, remain) {
   if (!m) return;
@@ -1004,6 +1053,7 @@ function navFix(lat, lon, acc, v) {
   }
   const m = r.man[k], dist = r.cum[Math.min(m.i, r.cum.length - 1)] - along;
   navBanner(dist, m, remain);
+  curveAdvice(along, v);
   const far = Math.max(250, v * 14), near = Math.max(40, v * 4);
   if (dist < far && dist > near * 1.6 && !nav.said[k + 'a']) {
     nav.said[k + 'a'] = 1;

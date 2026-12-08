@@ -161,6 +161,16 @@ h2{font:600 22px/1.1 "Barlow Condensed",sans-serif;margin:26px 0 10px}
 .navs{display:none;margin:6px 16px 0;color:var(--dim);font-size:15px;text-align:center}
 .nav-on .navb{display:flex}.nav-on .navs{display:block}
 .nav-on .rstats{display:none}
+.nogauges .gauges{display:none}
+.nogauges.withmap .lmap{margin-bottom:6px}
+.cadv{display:none;align-items:center;gap:10px;margin:8px 16px 0;background:#f5c542;color:#1a1400;border-radius:16px;padding:6px 14px;font-weight:600}
+.cadv.on{display:flex}
+.cadv b{font:700 34px/1 "Barlow Condensed"}
+.cadv small{font-size:13px;margin-left:-6px}
+.cadv.fast{background:var(--red);color:#fff;animation:pulse 1s ease-in-out infinite alternate}
+@keyframes pulse{to{filter:brightness(1.25)}}
+#cIco{flex:none;transition:transform .2s}
+.sheet .seg button{min-height:40px;padding:0 10px;font-size:14px}
 .legend{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--dim);margin-top:6px}
 .legend i{flex:1;height:6px;border-radius:3px;background:linear-gradient(90deg,#2fd3c7,#7bd88f,#f5c542,#ff5a1f,#ff3b5c)}
 /* replay */
@@ -217,6 +227,7 @@ input[type=range]{width:100%;accent-color:var(--acc);height:36px}
   <div class="rtop"><span class="pill" id="gpsPill"><i class="dot"></i><span id="gpsTxt">Hledám GPS</span></span><button class="pill" id="mapTgl" style="min-height:32px;padding:5px 12px">Mapa</button><span class="pill num" id="clock">0:00:00</span></div>
   <div class="navb" id="navb"><div class="nico" id="nIco"></div><div class="grow"><b class="num" id="nDist"></b><div id="nText"></div></div><button class="icon" id="nMute" aria-label="Hlasové pokyny"></button></div>
   <div class="navs num" id="navs"></div>
+  <div class="cadv" id="cadv"><svg id="cIco" width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 27V17a8 8 0 0 1 8-8h6M19 4l5 5-5 5"/></svg><span id="cTxt" class="grow"></span><b class="num" id="cV"></b><small>km/h</small></div>
   <div class="lmap" id="lWrap"><div id="lMap"></div>
     <div class="lspd glass"><b class="num" id="spd2">0</b><span>km/h</span></div>
     <div class="lbtns"><button class="icon glass" id="lNorth" aria-label="Orientace mapy">N</button></div>
@@ -308,6 +319,6 @@ input[type=range]{width:100%;accent-color:var(--acc);height:36px}
 <div class="toast" id="toast"></div>
 
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
-<script src="app.js?v=9"></script>
+<script src="app.js?v=10"></script>
 </body>
 </html>
