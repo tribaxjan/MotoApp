@@ -1,7 +1,8 @@
 'use strict';
 {
 const $ = id => document.getElementById(id);
-const VERSION = 6;
+const VERSION = 7;
+window.addEventListener('error', e => { try { const t = document.getElementById('toast'); t.textContent = 'Chyba: ' + e.message; t.classList.add('on'); setTimeout(() => t.classList.remove('on'), 6000); } catch {} });
 const G = 9.81, D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
 const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -873,17 +874,27 @@ async function replan() {
     $('sugg').innerHTML = items.length ? items.map((it, i) => `<button type="button" data-i="${i}">${esc(it.name)}<small>${esc(it.sub)}</small></button>`).join('') : '<p class="sub">Nic nenalezeno. Zkus jiný název nebo klepni do mapy.</p>';
     $('sugg').querySelectorAll('button').forEach(b => b.onclick = () => addWp(items[+b.dataset.i]));
   };
+  const meteo = async v => {      // town-level fallback, very reliable
+    const res = await tmo(`https://geocoding-api.open-meteo.com/v1/search?count=6&language=cs&name=${encodeURIComponent(v)}`);
+    if (!res.ok) throw new Error('OpenMeteo ' + res.status);
+    return ((await res.json()).results || []).map(x => ({ lat: x.latitude, lon: x.longitude, name: x.name, sub: [x.admin2, x.admin1, x.country].filter(Boolean).join(', ') }));
+  };
+  const tryAll = async (fns, my) => {   // all providers in parallel, first non-empty answer wins
+    const errs = [];
+    return new Promise(done => {
+      let left = fns.length, won = false;
+      fns.forEach(([name, fn]) => fn().then(items => { if (!won && items.length) { won = true; done({ items, errs }); } },
+        e => errs.push(name + ': ' + (e.name === 'AbortError' ? 'neodpověděl' : e.message || 'chyba sítě')))
+        .finally(() => { if (--left === 0 && !won) done({ items: [], errs }); }));
+    });
+  };
   const run = async (v, explicit) => {
-    const my = ++qseq; let items = [], err = '';
-    try { items = await photon(v); } catch (e) { err = e.name === 'AbortError' ? 'Photon neodpověděl' : e.message; }
+    const my = ++qseq;
+    $('sugg').innerHTML = '<p class="sub">Hledám…</p>';
+    const fns = explicit ? [['Photon', () => photon(v)], ['Nominatim', () => nominatim(v)], ['OpenMeteo', () => meteo(v)]] : [['Photon', () => photon(v)], ['OpenMeteo', () => meteo(v)]];
+    const { items, errs } = await tryAll(fns, my);
     if (my !== qseq) return;
-    if (!items.length && (explicit || err)) {
-      if (!explicit) { $('sugg').innerHTML = '<p class="sub">Klepni na Hledat.</p>'; return; }
-      $('sugg').innerHTML = '<p class="sub">Hledám…</p>';
-      try { items = await nominatim(v); err = ''; } catch (e) { err += ' · ' + (e.name === 'AbortError' ? 'Nominatim neodpověděl' : e.message); }
-      if (my !== qseq) return;
-    }
-    if (!items.length && err) { $('sugg').innerHTML = `<p class="sub">Hledání nefunguje (${esc(err)}). Zkontroluj internet, nebo klepni do mapy.</p>`; return; }
+    if (!items.length && errs.length) { $('sugg').innerHTML = `<p class="sub">Hledání nefunguje: ${esc(errs.join(' · '))}. Klepni na Hledat, nebo vyber bod v mapě.</p>`; return; }
     show_(items);
   };
   $('q').oninput = () => {
