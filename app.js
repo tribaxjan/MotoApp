@@ -271,7 +271,7 @@ async function renderHome() {
   const tot = rides.reduce((a, r) => (a.d += r.stats.dist, a.t += r.stats.moving, a), { d: 0, t: 0 });
   $('totals').innerHTML = `<div class="tile"><b class="num">${fKm(tot.d)}</b><span>km celkem</span></div><div class="tile"><b class="num">${rides.length}</b><span>jízd</span></div><div class="tile"><b class="num">${tot.t < 36000 ? (tot.t / 3600).toFixed(1) : Math.round(tot.t / 3600)}</b><span>hodin v sedle</span></div>`;
   $('list').innerHTML = rides.length ? rides.map(r => `<button class="ride" data-id="${esc(r.id)}">${thumb(r)}<div><h3>${esc(r.name)}</h3><div class="sub">${esc(fDate(r.start))}</div><div class="m"><span><b>${fKm(r.stats.dist)}</b> km</span><span><b>${fT(r.stats.moving)}</b></span><span><b>${Math.round(r.stats.maxV)}</b> max</span><span><b>${Math.round(Math.max(r.stats.maxL, r.stats.maxR))}°</b> náklon</span></div></div></button>`).join('')
-    : `<div class="empty"><p>Zatím žádná jízda. Připevni telefon a dej START.</p><button id="demoBtn">Vyzkoušet ukázkovou jízdu</button></div>`;
+    : `<div class="empty"><p>Zatím žádná jízda. Připevni telefon a vyber Volnou jízdu nebo Navigovat.</p><button id="demoBtn">Vyzkoušet ukázkovou jízdu</button></div>`;
   document.querySelectorAll('.ride').forEach(b => b.onclick = () => openDetail(b.dataset.id));
   const db = $('demoBtn'); if (db) db.onclick = makeDemo;
 }
@@ -336,6 +336,7 @@ function rotateLive() {
   const el = live.rider && live.rider.getElement(); if (el) el.firstChild.style.transform = `rotate(${live.head}deg)`;
 }
 function liveUpdate(lat, lon, acc) {
+  if (rec && (!settings.liveMap || !live.map) && acc <= 50) navFix(lat, lon, acc, rec.v);
   if (!rec || !settings.liveMap || !live.map || acc > 50) return;
   const v = rec.v, kmh = v * 3.6, ll = L.latLng(lat, lon);
   if (rec.last && rec.last.head != null && v > 2) live.head = rec.last.head * R2D;
@@ -348,12 +349,14 @@ function liveUpdate(lat, lon, acc) {
   const c = live.map.unproject(p, z), first = live.map.getZoom() < 10;
   live.map.setView(c, z, first ? { animate: false } : { animate: true, pan: { animate: true, duration: 0.95, easeLinearity: 1 } });
   rotateLive();
+  navFix(lat, lon, acc, v);
 }
 $('mapTgl').onclick = () => { settings.liveMap = !settings.liveMap; saveSettings(); liveMapInit(false); };
 $('lNorth').onclick = () => { settings.headUp = !settings.headUp; saveSettings(); liveMapInit(false); };
 window.addEventListener('resize', () => { if (rec && settings.liveMap) sizeLive(); });
 
-async function startRide() {
+async function startRide(plan) {
+  if (plan instanceof Event) plan = null;
   const motionOK = await requestMotion();       // must be inside the tap on iPhone
   if (!('geolocation' in navigator)) { toast('Tento prohlížeč nemá GPS'); return; }
   rec = new Recorder({ forceCalib: settings.calib && motionOK });
@@ -363,7 +366,11 @@ async function startRide() {
   window.addEventListener('devicemotion', onMotion);
   watchId = navigator.geolocation.watchPosition(onPos, err => { $('gpsTxt').textContent = err.code === 1 ? 'GPS zakázána' : 'GPS chyba'; if (err.code === 1) toast('Povol polohu: Nastavení › Soukromí › Polohové služby'); }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
   await keepAwake();
-  show('rec'); drawTicks(); liveMapInit(true);
+  show('rec'); drawTicks();
+  if (plan && !settings.liveMap) { settings.liveMap = true; saveSettings(); }
+  liveMapInit(true);
+  if (plan) navStart(plan); else navStop();
+  rec.navDest = plan ? plan.wps[plan.wps.length - 1].name : null;
   if (rec.phase === 'calib') $('calib').classList.add('on');
   tickH = setInterval(tick, 150);
   saveH = setInterval(() => DB.put(rec.ride).catch(() => {}), 15000);
@@ -411,7 +418,9 @@ async function stopRide() {
   window.removeEventListener('devicemotion', onMotion);
   try { wake && wake.release(); } catch {} wake = null;
   saveCal();
-  const r = rec.finish(); rec = null;
+  navStop();
+  const dest = rec.navDest, r = rec.finish(); rec = null;
+  if (dest) r.name = 'Jízda do ' + dest;
   $('calib').classList.remove('on');
   if (r.gps.length < 2) { await DB.del(r.id).catch(() => {}); toast('Jízda byla moc krátká, neuložena'); show('home'); renderHome(); return; }
   await DB.put(r);
@@ -743,6 +752,210 @@ async function makeDemo() {
   renderHome(); openDetail(r.id);
 }
 window.__moto = { simulateRide, computeStats, Recorder, rec: () => rec, live };
+
+/* ---------- navigation: Photon (search) + Valhalla motorcycle routing, both free OSM services ---------- */
+const VALHALLA = 'https://valhalla1.openstreetmap.de/route';
+const PHOTON = 'https://photon.komoot.io/api/';
+const planS = { wps: [], me: null, route: null, pMap: null, pLayer: null, pMk: null, seq: 0 };
+
+function decodePoly6(str) {
+  let i = 0, lat = 0, lon = 0; const out = [];
+  while (i < str.length) {
+    for (const k of [0, 1]) {
+      let b, shift = 0, res = 0;
+      do { b = str.charCodeAt(i++) - 63; res |= (b & 0x1f) << shift; shift += 5; } while (b >= 0x20);
+      const d = res & 1 ? ~(res >> 1) : res >> 1;
+      if (k === 0) lat += d; else lon += d;
+    }
+    out.push([lat / 1e6, lon / 1e6]);
+  }
+  return out;
+}
+function parseRoute(j) {
+  if (!j || !j.trip || j.trip.status !== 0) throw new Error(j && (j.error || j.status_message) || 'Trasu se nepodařilo spočítat');
+  const pts = [], man = [], legEnds = [];
+  for (const leg of j.trip.legs) {
+    const off = pts.length ? pts.length - 1 : 0, sh = decodePoly6(leg.shape);
+    pts.push(...(pts.length ? sh.slice(1) : sh));
+    for (const m of leg.maneuvers) man.push({ i: m.begin_shape_index + off, type: m.type, text: m.instruction, alert: m.verbal_transition_alert_instruction, pre: m.verbal_pre_transition_instruction || m.instruction });
+    legEnds.push(pts.length - 1);
+  }
+  const cum = [0];
+  for (let k = 1; k < pts.length; k++) cum.push(cum[k - 1] + hav(pts[k - 1][0], pts[k - 1][1], pts[k][0], pts[k][1]));
+  return { pts, man, cum, legEnds, len: j.trip.summary.length * 1000, time: j.trip.summary.time };
+}
+async function fetchRoute(locs) {
+  const q = {
+    locations: locs.map((p, i) => ({ lat: p.lat, lon: p.lon, type: i === 0 || i === locs.length - 1 ? 'break' : 'break' })),
+    costing: 'motorcycle',
+    costing_options: { motorcycle: { use_highways: settings.avoidHw ? 0 : 1, use_tolls: settings.avoidToll ? 0 : 0.5 } },
+    directions_options: { language: 'cs-CZ', units: 'kilometers' }
+  };
+  const res = await fetch(VALHALLA + '?json=' + encodeURIComponent(JSON.stringify(q)));
+  const j = await res.json().catch(() => null);
+  if (!res.ok && !(j && j.trip)) throw new Error((j && j.error) || 'Služba tras neodpovídá');
+  return parseRoute(j);
+}
+const fDist = m => m >= 1000 ? (m / 1000).toFixed(m < 10000 ? 1 : 0).replace('.', ',') + ' km' : (Math.round(m / 10) * 10) + ' m';
+const fDur = s => { const h = Math.floor(s / 3600), m = Math.round(s % 3600 / 60); return h ? `${h} h ${m} min` : `${m} min`; };
+
+/* planner */
+function openPlan() {
+  show('plan'); renderWps();
+  $('oHw').checked = !!settings.avoidHw; $('oToll').checked = !!settings.avoidToll;
+  navigator.geolocation.getCurrentPosition(p => { planS.me = { lat: p.coords.latitude, lon: p.coords.longitude }; replan(); if (planS.pMap && !planS.route) planS.pMap.setView([planS.me.lat, planS.me.lon], 12); },
+    () => toast('Bez polohy nejde trasa naplánovat'), { enableHighAccuracy: true, timeout: 15000, maximumAge: 30000 });
+  requestAnimationFrame(() => {
+    if (!planS.pMap) {
+      planS.pMap = makeMap($('pMap'));
+      if (planS.pMap) {
+        planS.pMap.setView([49.8, 15.5], 7);
+        planS.pMap.on('click', e => addWp({ lat: e.latlng.lat, lon: e.latlng.lng, name: 'Bod na mapě' }));
+      }
+    }
+    planS.pMap && planS.pMap.invalidateSize();
+  });
+}
+function renderWps() {
+  const w = planS.wps, n = w.length;
+  $('wps').innerHTML = `<div class="wp me"><i>●</i><span>Moje poloha</span></div>` + w.map((p, i) => `<div class="wp ${i === n - 1 ? 'dest' : ''}"><i>${i === n - 1 ? 'C' : i + 1}</i><span>${esc(p.name)}</span><button data-i="${i}" aria-label="Odebrat">✕</button></div>`).join('');
+  $('wps').querySelectorAll('button').forEach(b => b.onclick = () => { planS.wps.splice(+b.dataset.i, 1); renderWps(); replan(); });
+  $('q').placeholder = n ? 'Přidat zastávku…' : 'Kam pojedeš?';
+  $('qHint').textContent = n ? 'Nové místo se přidá jako zastávka před cíl.' : '';
+}
+function addWp(p) {
+  const w = planS.wps;
+  if (w.length) w.splice(w.length - 1, 0, p); else w.push(p);
+  $('q').value = ''; $('sugg').innerHTML = ''; renderWps(); replan();
+}
+async function replan() {
+  const seq = ++planS.seq;
+  planS.route = null; $('navGo').disabled = true;
+  if (planS.pLayer) { planS.pLayer.remove(); planS.pLayer = null; }
+  if (!planS.wps.length) { $('pSum').textContent = ''; return; }
+  if (!planS.me) { $('pSum').textContent = 'Čekám na polohu…'; return; }
+  $('pSum').textContent = 'Počítám trasu…';
+  try {
+    const r = await fetchRoute([planS.me, ...planS.wps]);
+    if (seq !== planS.seq) return;
+    planS.route = r; $('navGo').disabled = false;
+    $('pSum').textContent = `${fDist(r.len)} · ${fDur(r.time)}`;
+    if (planS.pMap) {
+      planS.pLayer = L.featureGroup([L.polyline(r.pts, { color: '#2fd3c7', weight: 6 }), ...planS.wps.map((p, i) => L.circleMarker([p.lat, p.lon], { radius: 7, color: '#0e1013', weight: 3, fillColor: i === planS.wps.length - 1 ? '#ff3b5c' : '#f5c542', fillOpacity: 1 }))]);
+      planS.pMap.fitBounds(planS.pLayer.getBounds(), { padding: [20, 20] });
+      planS.pLayer.addTo(planS.pMap);
+    }
+  } catch (e) { if (seq === planS.seq) $('pSum').textContent = 'Chyba: ' + e.message; }
+}
+{
+  let h = null, qseq = 0;
+  $('q').oninput = () => {
+    clearTimeout(h); const v = $('q').value.trim();
+    if (v.length < 3) { $('sugg').innerHTML = ''; return; }
+    h = setTimeout(async () => {
+      const my = ++qseq;
+      try {
+        const bias = planS.me ? `&lat=${planS.me.lat}&lon=${planS.me.lon}` : '&lat=49.8&lon=15.5';
+        const j = await (await fetch(`${PHOTON}?q=${encodeURIComponent(v)}&limit=6${bias}`)).json();
+        if (my !== qseq) return;
+        const items = (j.features || []).map(f => { const p = f.properties, [lon, lat] = f.geometry.coordinates;
+          const name = p.name || [p.street, p.housenumber].filter(Boolean).join(' ') || p.city || 'Místo';
+          const sub = [p.name && p.street ? [p.street, p.housenumber].filter(Boolean).join(' ') : '', p.city || p.county, p.country].filter(Boolean).join(', ');
+          return { lat, lon, name, sub }; });
+        $('sugg').innerHTML = items.length ? items.map((it, i) => `<button data-i="${i}">${esc(it.name)}<small>${esc(it.sub)}</small></button>`).join('') : '<p class="sub">Nic nenalezeno</p>';
+        $('sugg').querySelectorAll('button').forEach(b => b.onclick = () => addWp(items[+b.dataset.i]));
+      } catch { $('sugg').innerHTML = '<p class="sub">Hledání teď nefunguje, zkontroluj internet.</p>'; }
+    }, 350);
+  };
+}
+$('oHw').onchange = e => { settings.avoidHw = e.target.checked; saveSettings(); replan(); };
+$('oToll').onchange = e => { settings.avoidToll = e.target.checked; saveSettings(); replan(); };
+$('navBtn').onclick = openPlan;
+$('pBack').onclick = () => show('home');
+$('navGo').onclick = () => { if (planS.route) { speak('Navigace spuštěna'); startRide({ wps: planS.wps.slice(), route: planS.route }); } };
+
+/* guidance while riding */
+const nav = { on: false, r: null, wps: [], reached: 0, idx: 0, off: 0, lastRe: 0, said: {}, layer: null, busy: false };
+const csVoice = () => { try { return speechSynthesis.getVoices().find(v => /^cs/i.test(v.lang)); } catch { return null; } };
+function speak(t) {
+  if (settings.mute || !('speechSynthesis' in window)) return;
+  try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(t); u.lang = 'cs-CZ'; const v = csVoice(); if (v) u.voice = v; u.rate = 1.05; speechSynthesis.speak(u); } catch {}
+}
+function arrowSvg(type) {
+  const ang = { 2: 90, 3: -90, 9: 40, 10: 90, 11: 135, 12: 180, 13: -180, 14: -135, 15: -90, 16: -40, 18: 40, 19: -40, 20: 40, 21: -40, 23: 25, 24: -25, 37: 30, 38: -30 }[type] ?? 0;
+  if ([4, 5, 6].includes(type)) return '<svg viewBox="0 0 54 54"><path d="M17 46V8M17 9h22l-5 7 5 7H17" fill="none" stroke="#062320" stroke-width="5" stroke-linejoin="round" stroke-linecap="round"/></svg>';
+  if (type === 26 || type === 27) return '<svg viewBox="0 0 54 54" fill="none" stroke="#062320" stroke-width="5" stroke-linecap="round"><circle cx="27" cy="27" r="11"/><path d="M27 48V38M38 27h10M44 21l4 6-4 6"/></svg>';
+  return `<svg viewBox="0 0 54 54"><g transform="rotate(${ang} 27 27)" fill="none" stroke="#062320" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"><path d="M27 48V12M15 23l12-12 12 12"/></g></svg>`;
+}
+const spkIcon = m => `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M4 9v6h4l5 4V5L8 9z"/>${m ? '<path d="M17 9l5 6M22 9l-5 6"/>' : '<path d="M16.5 8.5a5 5 0 0 1 0 7M19.5 5.5a9 9 0 0 1 0 13"/>'}</svg>`;
+$('nMute').onclick = () => { settings.mute = !settings.mute; saveSettings(); $('nMute').innerHTML = spkIcon(settings.mute); if (settings.mute) try { speechSynthesis.cancel(); } catch {} };
+function navStart(plan) {
+  Object.assign(nav, { on: true, r: plan.route, wps: plan.wps, reached: 0, idx: 0, off: 0, lastRe: Date.now(), said: {} });
+  $('rec').classList.add('nav-on'); $('nMute').innerHTML = spkIcon(settings.mute);
+  navDraw(); navBanner(0, plan.route.man[1] || plan.route.man[0], plan.route.len);
+}
+function navDraw() {
+  if (!live.map) return;
+  if (nav.layer) nav.layer.remove();
+  nav.layer = L.polyline(nav.r.pts, { color: '#2fd3c7', weight: 8, opacity: .8 }).addTo(live.map);
+  live.track.bringToFront();
+}
+function navStop() {
+  nav.on = false; $('rec').classList.remove('nav-on');
+  if (nav.layer) { nav.layer.remove(); nav.layer = null; }
+}
+function navBanner(dist, m, remain) {
+  if (!m) return;
+  $('nIco').innerHTML = arrowSvg(m.type);
+  $('nDist').textContent = fDist(dist);
+  $('nText').textContent = m.text;
+  const r = nav.r, tLeft = r.len ? r.time * remain / r.len : 0, eta = new Date(Date.now() + tLeft * 1000);
+  $('navs').textContent = `zbývá ${fDist(remain)} · příjezd ${eta.toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' })}`;
+}
+function navFix(lat, lon, acc, v) {
+  if (!nav.on || !nav.r || nav.busy) return;
+  const r = nav.r, P = r.pts, kx = Math.cos(lat * D2R) * 111320, ky = 110540;
+  let best = Infinity, bi = nav.idx, bt = 0;
+  const from = Math.max(0, nav.idx - 5), to = Math.min(P.length - 2, nav.idx + 400);
+  for (let i = from; i <= to; i++) {        // nearest point on the route ahead of us
+    const ax = (P[i][1] - lon) * kx, ay = (P[i][0] - lat) * ky, bx = (P[i + 1][1] - lon) * kx, by = (P[i + 1][0] - lat) * ky;
+    const dx = bx - ax, dy = by - ay, l2 = dx * dx + dy * dy, t = l2 ? clamp(-(ax * dx + ay * dy) / l2, 0, 1) : 0;
+    const d = Math.hypot(ax + dx * t, ay + dy * t);
+    if (d < best) { best = d; bi = i; bt = t; }
+  }
+  if (P.length < 2) return;
+  nav.idx = bi;
+  const along = r.cum[bi] + (r.cum[bi + 1] - r.cum[bi]) * bt, remain = Math.max(0, r.len ? r.cum[r.cum.length - 1] - along : 0);
+  while (nav.reached < r.legEnds.length - 1 && bi >= r.legEnds[nav.reached] - 1) { nav.reached++; speak('Zastávka ' + nav.reached + ' dosažena'); }
+  // off route → recalculate
+  if (best > 50 && acc < 35) nav.off++; else nav.off = 0;
+  if (nav.off >= 3 && Date.now() - nav.lastRe > 15000) { navReroute(lat, lon); return; }
+  const k = r.man.findIndex(m => r.cum[Math.min(m.i, r.cum.length - 1)] > along + 3);
+  const last = r.man.length - 1;
+  if (k < 0 || (k === last && r.cum[r.man[last].i] - along < 30)) {
+    navBanner(0, r.man[last], 0); $('nText').textContent = 'Jsi v cíli';
+    speak('Jste v cíli'); nav.on = false; return;
+  }
+  const m = r.man[k], dist = r.cum[Math.min(m.i, r.cum.length - 1)] - along;
+  navBanner(dist, m, remain);
+  const far = Math.max(250, v * 14), near = Math.max(40, v * 4);
+  if (dist < far && dist > near * 1.6 && !nav.said[k + 'a']) {
+    nav.said[k + 'a'] = 1;
+    const t = m.alert || m.text;
+    speak('Za ' + (dist >= 1000 ? fDist(dist).replace(' km', ' kilometru') : (Math.round(dist / 50) * 50) + ' metrů') + ' ' + t.charAt(0).toLowerCase() + t.slice(1));
+  }
+  if (dist <= near && !nav.said[k + 'p']) { nav.said[k + 'p'] = nav.said[k + 'a'] = 1; speak(m.pre || m.text); }
+}
+async function navReroute(lat, lon) {
+  nav.busy = true; nav.lastRe = Date.now(); $('nText').textContent = 'Přepočítávám trasu…';
+  try {
+    const rest = nav.wps.slice(nav.reached);
+    const r = await fetchRoute([{ lat, lon }, ...rest]);
+    Object.assign(nav, { r, wps: rest, reached: 0, idx: 0, off: 0, said: {} });
+    navDraw(); speak('Trasa přepočítána');
+  } catch { $('nText').textContent = 'Trasu teď nejde přepočítat'; }
+  nav.busy = false;
+}
 
 /* ---------- boot ---------- */
 (async () => {

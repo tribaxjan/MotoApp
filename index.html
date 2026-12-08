@@ -129,6 +129,32 @@ h2{font:600 22px/1.1 "Barlow Condensed",sans-serif;margin:26px 0 10px}
 .aread span{font-size:11px;color:var(--dim);white-space:nowrap}
 #anal .chart{height:130px;margin-bottom:8px}
 .dark-tiles{filter:invert(1) hue-rotate(180deg) brightness(.92) contrast(.9) saturate(.5)}
+.modes{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.modes .start{font-size:clamp(19px,5.6vw,24px);min-height:96px;padding:12px 8px;margin:6px 0 4px}
+.start small{display:block;font:500 13px Barlow;margin-top:4px;opacity:.75;letter-spacing:0}
+.start.nav{background:var(--cyan);box-shadow:0 10px 30px -10px #2fd3c799}
+.start:disabled{opacity:.4}
+.wp{display:flex;align-items:center;gap:10px;background:var(--panel);border-radius:14px;padding:8px 8px 8px 12px;margin-bottom:6px}
+.wp i{flex:none;width:28px;height:28px;border-radius:50%;display:grid;place-items:center;font:700 14px "Barlow Condensed";font-style:normal;background:var(--panel2)}
+.wp.me i{background:var(--green);color:#06210d}.wp.dest i{background:var(--red);color:#fff}
+.wp span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.wp button{min-height:40px;width:40px;padding:0;background:transparent;color:var(--dim)}
+.srch{margin:10px 0}
+.srch input{width:100%;font:inherit;font-size:17px;background:var(--panel2);color:var(--ink);border:0;border-radius:14px;padding:14px;-webkit-user-select:text;user-select:text}
+#sugg button{display:block;width:100%;text-align:left;background:var(--panel);border-radius:0;margin:0;border-bottom:1px solid var(--line);font-weight:500;padding:10px 14px;min-height:52px}
+#sugg button small{display:block;color:var(--dim);font-weight:400}
+#sugg button:first-child{border-radius:14px 14px 0 0}#sugg button:last-child{border-radius:0 0 14px 14px;border:0}
+.opt{display:flex;justify-content:space-between;align-items:center;padding:8px 2px}
+.pmap{height:34vh;min-height:220px;border-radius:20px;overflow:hidden;background:#12151a;margin-top:8px}
+.psum{font:600 24px "Barlow Condensed";margin:10px 0 4px;min-height:30px}
+.navb{display:none;align-items:center;gap:12px;margin:8px 16px 0;background:var(--cyan);color:#062320;border-radius:20px;padding:10px 10px 10px 12px}
+.navb b{display:block;font:700 34px/1 "Barlow Condensed"}
+.navb #nText{font-weight:600;font-size:16px;line-height:1.2;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.navb .icon{background:#0623201f;color:#062320}
+.nico{width:54px;height:54px;flex:none}.nico svg{width:54px;height:54px}
+.navs{display:none;margin:6px 16px 0;color:var(--dim);font-size:15px;text-align:center}
+.nav-on .navb{display:flex}.nav-on .navs{display:block}
+.nav-on .rstats{display:none}
 .legend{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--dim);margin-top:6px}
 .legend i{flex:1;height:6px;border-radius:3px;background:linear-gradient(90deg,#2fd3c7,#7bd88f,#f5c542,#ff5a1f,#ff3b5c)}
 /* replay */
@@ -173,7 +199,7 @@ input[type=range]{width:100%;accent-color:var(--acc);height:36px}
   <div class="scrollv">
     <div class="row"><h1 class="grow">Moje jízdy</h1><button class="icon" id="setBtn" aria-label="Nastavení"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button></div>
     <div class="totals" id="totals"></div>
-    <button class="start" id="startBtn">START JÍZDY</button>
+    <div class="modes"><button class="start" id="startBtn">VOLNÁ JÍZDA<small>jeď kam chceš, záznam běží</small></button><button class="start nav" id="navBtn">NAVIGOVAT<small>cíl a zastávky</small></button></div>
     <div class="sub" style="text-align:center;margin-bottom:6px">Telefon pevně v držáku, displej zapnutý</div>
     <h2>Historie</h2>
     <div id="list"></div>
@@ -183,6 +209,8 @@ input[type=range]{width:100%;accent-color:var(--acc);height:36px}
 <!-- RECORD -->
 <section class="view" id="rec">
   <div class="rtop"><span class="pill" id="gpsPill"><i class="dot"></i><span id="gpsTxt">Hledám GPS</span></span><button class="pill" id="mapTgl" style="min-height:32px;padding:5px 12px">Mapa</button><span class="pill num" id="clock">0:00:00</span></div>
+  <div class="navb" id="navb"><div class="nico" id="nIco"></div><div class="grow"><b class="num" id="nDist"></b><div id="nText"></div></div><button class="icon" id="nMute" aria-label="Hlasové pokyny"></button></div>
+  <div class="navs num" id="navs"></div>
   <div class="lmap" id="lWrap"><div id="lMap"></div>
     <div class="lspd glass"><b class="num" id="spd2">0</b><span>km/h</span></div>
     <div class="lbtns"><button class="icon glass" id="lNorth" aria-label="Orientace mapy">N</button></div>
@@ -231,6 +259,21 @@ input[type=range]{width:100%;accent-color:var(--acc);height:36px}
     <h2>Nadmořská výška</h2><div class="chart" id="cAlt"></div>
     <h2>Čas v náklonu</h2><div class="hist" id="hist"></div>
     <div class="acts"><button id="gpxBtn">Export GPX</button><button id="jsonBtn">Export dat</button><button class="danger" id="delBtn" style="grid-column:span 2">Smazat jízdu</button></div>
+  </div>
+</section>
+
+<!-- PLAN NAVIGATION -->
+<section class="view" id="plan">
+  <div class="top"><button class="icon" id="pBack" aria-label="Zpět"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><path d="M15 18l-6-6 6-6"/></svg></button><div class="grow" style="font:600 22px/1.1 'Barlow Condensed'">Navigovat</div></div>
+  <div class="scrollv">
+    <div id="wps"></div>
+    <div class="srch"><input type="search" id="q" placeholder="Kam pojedeš?" autocomplete="off" enterkeyhint="search"><div class="sub" id="qHint"></div><div id="sugg"></div></div>
+    <label class="opt">Vyhnout se dálnicím<input type="checkbox" class="sw" id="oHw"></label>
+    <label class="opt">Vyhnout se placeným úsekům<input type="checkbox" class="sw" id="oToll"></label>
+    <div class="pmap" id="pMap"></div>
+    <div class="sub" style="margin-top:6px">Klepnutím do mapy přidáš bod.</div>
+    <div class="psum" id="pSum"></div>
+    <button class="start nav" id="navGo" disabled>START NAVIGACE</button>
   </div>
 </section>
 
