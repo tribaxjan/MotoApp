@@ -1,7 +1,7 @@
 'use strict';
 {
 const $ = id => document.getElementById(id);
-const VERSION = 11;
+const VERSION = 12;
 window.addEventListener('error', e => { if (!e.filename || /^Script error/i.test(e.message || '')) return; try { const t = document.getElementById('toast'); t.textContent = 'Chyba: ' + e.message; t.classList.add('on'); setTimeout(() => t.classList.remove('on'), 6000); } catch {} });
 const G = 9.81, D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -12,7 +12,7 @@ const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
 };
-const settings = Object.assign({ autoPause: true, pauseKmh: 4, resumeKmh: 8, calib: true, liveMap: true, headUp: true, showGauges: false, curveAdv: false, curveG: 0.32 }, LS.get('moto.settings', {}));
+const settings = Object.assign({ autoPause: true, pauseKmh: 4, resumeKmh: 8, calib: true, liveMap: true, headUp: true, showGauges: false, curveAdv: false, curveG: 0.32, darkMap: false }, LS.get('moto.settings', {}));
 const saveSettings = () => LS.set('moto.settings', settings);
 const defaultCal = () => ({ u: null, f: [0, 0, 0], fN: 0, sAcc: 0, sN: 0, sgn: -1 });
 let cal = Object.assign(defaultCal(), LS.get('moto.cal', {}));
@@ -90,15 +90,26 @@ class Recorder {
     // long-run mean of the accelerometer = the bike's up axis (turns are coordinated), used when not calibrated
     const ka = 1 - Math.exp(-dt / 20);
     this.aM = this.aM ? this.aM.map((x, i) => x + (a[i] - x) * ka) : a.slice();
-    if (!this.cal.u) { this.uN = (this.uN || 0) + 1; if (this.uN > 100) this.cal.u = norm(this.aM); else return; }
+    const kg = 1 - Math.exp(-dt / 45);                                  // slower mean = gravity for g
+    this.aGr = this.aGr ? this.aGr.map((x, i) => x + (a[i] - x) * kg) : a.slice();
+    this.uN = (this.uN || 0) + 1;
+    if (!this.cal.u) { if (this.uN > 100) this.cal.u = norm(this.aM); else return; }
+    // phone moved in the mount (or calibrated somewhere else): if gravity no longer matches the stored
+    // up axis for 8 s, take the new one and learn the forward axis again
+    if (this.uN > 600 && Math.acos(clamp(dot(norm(this.aM), this.cal.u), -1, 1)) > 0.3) {
+      if ((this.uOff = (this.uOff || 0) + dt) > 8) this.recal();
+    } else this.uOff = 0;
     const u = this.cal.u;
     const w = r ? dot([r[0] * D2R, r[1] * D2R, r[2] * D2R], u) : 0;   // yaw rate about bike's up axis
-    const ad = dot(a, u), h = [a[0] - ad * u[0], a[1] - ad * u[1], a[2] - ad * u[2]];
+    // linear acceleration = reading minus its long-run mean (gravity), so a tilted phone can't leak gravity into g
+    const lin = this.uN > 100 ? [a[0] - this.aGr[0], a[1] - this.aGr[1], a[2] - this.aGr[2]] : [0, 0, 0];
+    const ad = dot(lin, u), h = [lin[0] - ad * u[0], lin[1] - ad * u[1], lin[2] - ad * u[2]];
     const kw = 1 - Math.exp(-dt / 0.25), kh = 1 - Math.exp(-dt / 0.35);
     this.wF += (w - this.wF) * kw;
     this.hF = this.hF.map((x, i) => x + (h[i] - x) * kh);
     this.wSum += w; this.hSum = this.hSum.map((x, i) => x + h[i]); this.iN++;
-    this.g = this.cal.fN >= 6 ? dot(this.hF, this.cal.f) / G : this.aG / G;
+    this.g = this.cal.fN >= 6 ? clamp(dot(this.hF, this.cal.f) / G, -1.5, 1.5) : this.aG / G;
+    this.gSum = (this.gSum || 0) + this.g;
     if (this.cal.fN >= 6) this.vI = Math.max(0, this.vI + this.g * G * dt);   // speed between GPS fixes
     if (r) {
       const s = this.vI > 1.5 ? clamp(this.vI * this.cal.sgn * this.wF / G, -0.97, 0.97) : 0;
@@ -106,6 +117,11 @@ class Recorder {
       this.lean += (target - this.lean) * (1 - Math.exp(-dt / 0.15));
     }
     if (t - this.lastS >= 200) this.sample(t);
+  }
+  recal() {
+    Object.assign(this.cal, defaultCal()); this.cal.u = norm(this.aM); this.aGr = this.aM.slice();
+    this.uOff = 0; this.gBad = 0; this.lean = 0; this.wF = 0; this.hF = [0, 0, 0];
+    if (this.cal === cal) saveCal();
   }
   finishCalib() {
     if (this.calN > 10) {
@@ -138,6 +154,12 @@ class Recorder {
     if (L && dt > 0 && dt <= 8) {
       const a = (v - L.v) / dt;
       this.aG += (a - this.aG) * 0.6;
+      // sanity check: sensor g must roughly agree with the GPS speed change, otherwise forget the forward axis
+      if (this.cal.fN >= 6 && this.iN > 5 && v > 3 && acc <= 20) {
+        const diff = Math.abs(this.gSum / this.iN - a / G);
+        this.gBad = diff > 0.35 ? (this.gBad || 0) + dt : Math.max(0, (this.gBad || 0) - dt);
+        if (this.gBad > 10) { this.cal.f = [0, 0, 0]; this.cal.fN = 0; this.gBad = 0; if (this.cal === cal) saveCal(); }
+      }
       if (head !== null && L.head !== null && v > 3) {
         const wg = wrap(head - L.head) / dt;
         this.leanG = Math.atan(v * wg / G) * R2D;
@@ -159,7 +181,7 @@ class Recorder {
         this.ride.moving += dt;
       }
     }
-    this.wSum = 0; this.hSum = [0, 0, 0]; this.iN = 0;
+    this.wSum = 0; this.hSum = [0, 0, 0]; this.iN = 0; this.gSum = 0;
     this.v = v; this.vI = v;
     this.last = { t, lat, lon, v, head };
     if (!this.paused && this.phase === 'rec') {
@@ -270,6 +292,7 @@ function thumb(r) {
 async function renderHome() {
   let rides = [];
   try { rides = (await DB.all()).filter(r => !r.inProgress).sort((a, b) => b.start - a.start); } catch (e) { toast('Úložiště není dostupné'); }
+  for (const r of rides) if (!r.gFix) { r.gFix = 1; try { if (repairG(r)) r.stats = computeStats(r); } catch {} DB.put(r).catch(() => {}); }
   const tot = rides.reduce((a, r) => (a.d += r.stats.dist, a.t += r.stats.moving, a), { d: 0, t: 0 });
   $('totals').innerHTML = `<div class="tile"><b class="num">${fKm(tot.d)}</b><span>km celkem</span></div><div class="tile"><b class="num">${rides.length}</b><span>jízd</span></div><div class="tile"><b class="num">${tot.t < 36000 ? (tot.t / 3600).toFixed(1) : Math.round(tot.t / 3600)}</b><span>hodin v sedle</span></div>`;
   $('list').innerHTML = rides.length ? rides.map(r => `<button class="ride" data-id="${esc(r.id)}">${thumb(r)}<div><h3>${esc(r.name)}</h3><div class="sub">${esc(fDate(r.start))}</div><div class="m"><span><b>${fKm(r.stats.dist)}</b> km</span><span><b>${fT(r.stats.moving)}</b></span><span><b>${Math.round(r.stats.maxV)}</b> max</span><span><b>${Math.round(Math.max(r.stats.maxL, r.stats.maxR))}°</b> náklon</span></div></div></button>`).join('')
@@ -327,7 +350,7 @@ function liveMapInit(reset) {
     live.track = L.polyline([], { color: '#ff5a1f', weight: 5, opacity: .9 }).addTo(live.map);
     live.rider = L.marker([49.8, 15.5], { icon: L.divIcon({ className: 'rider', html: riderSvg, iconSize: null }), interactive: false, zIndexOffset: 1000 });
   }
-  if (reset) { live.track.setLatLngs([]); live.has = false; live.ang = 0; live.rider.remove(); }
+  if (reset) { live.track.setLatLngs([]); live.has = false; live.ang = 0; live.z = live.zs = null; live.rider.remove(); }
   live.map.invalidateSize({ animate: false });
   rotateLive();
 }
@@ -345,7 +368,11 @@ function liveUpdate(lat, lon, acc) {
   if (!live.has) { live.rider.addTo(live.map); live.has = true; }
   live.rider.setLatLng(ll);
   if (!rec.paused) live.track.addLatLng(ll);
-  const z = kmh < 25 ? 17 : kmh < 60 ? 16 : kmh < 100 ? 15.25 : 14.5;
+  let zt = kmh <= 20 ? 17.75 : kmh <= 50 ? 17.75 - (kmh - 20) / 30 * 0.75 : kmh <= 90 ? 17 - (kmh - 50) / 40 * 1 : kmh <= 130 ? 16 - (kmh - 90) / 40 * 0.5 : 15.5;
+  if (nav.on && nav.manDist != null && nav.manDist < 300) zt = Math.max(zt, 17.25);   // close-up before a turn
+  live.zs = live.zs == null ? zt : live.zs + (zt - live.zs) * 0.25;                    // smooth, no jumping
+  if (live.z == null || Math.abs(live.zs - live.z) >= 0.25) live.z = Math.round(live.zs * 4) / 4;
+  const z = live.z;
   const off = $('lWrap').clientHeight * 0.28, h = live.head * D2R;       // look ahead: rider sits low, road ahead fills the map
   const p = live.map.project(ll, z).add(L.point(Math.sin(h) * off, -Math.cos(h) * off));
   const c = live.map.unproject(p, z), first = live.map.getZoom() < 10;
@@ -459,7 +486,9 @@ function routeLayer(r, map) {
   return grp;
 }
 // OpenStreetMap tiles, darkened with a CSS filter (.dark-tiles) to match the app
-function tiles(o) { return L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', Object.assign({ maxZoom: 19, className: 'dark-tiles' }, o)); }
+function tiles(o) { return L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', Object.assign({ maxZoom: 19, className: 'map-tiles' }, o)); }
+function mapLook() { document.body.classList.toggle('darkmap', !!settings.darkMap); }
+mapLook();
 function makeMap(el) {
   if (!window.L) { el.innerHTML = '<p class="sub" style="padding:20px">Mapa se načte, až bude internet.</p>'; return null; }
   const m = L.map(el, { zoomControl: false, attributionControl: true });
@@ -505,6 +534,23 @@ async function openDetail(id) {
 }
 
 /* replay timeline: real time with pauses/gaps squeezed out */
+// Rides recorded before v12 could have a stuck g offset (gravity leaking in after the phone moved).
+// Where the sensor g disagrees with the GPS speed change for 20 s or more, use the GPS value there.
+function repairG(r) {
+  const g = r.gps, S = r.s; if (g.length < 5 || S.length < 10) return false;
+  const gt = g.map(p => p[0]);
+  const gpsG = S.map(p => { const i = bs(gt, p[0]), a = Math.max(0, i - 1), b = Math.min(g.length - 1, i + 2), dt = (g[b][0] - g[a][0]) / 1000;
+    return dt > 0 && dt < 10 && g[a][6] === g[b][6] ? (g[b][4] - g[a][4]) / dt / G : 0; });
+  const bad = new Uint8Array(S.length); let changed = false;
+  for (let i = 0, j = 0; i < S.length; i++) {
+    while (S[i][0] - S[j][0] > 20000) j++;
+    const d = []; for (let k = j; k <= i; k++) d.push(S[k][3] - gpsG[k]);
+    d.sort((x, y) => x - y);
+    if (i - j >= 50 && Math.abs(d[d.length >> 1]) > 0.3) for (let k = j; k <= i; k++) bad[k] = 1;
+  }
+  for (let i = 0; i < S.length; i++) if (bad[i]) { S[i][3] = Math.round(gpsG[i] * 100) / 100; changed = true; }
+  return changed;
+}
 function timeline(r) {
   const ts = [...r.gps.map(p => p[0]), ...r.s.map(p => p[0])].sort((a, b) => a - b);
   const K = [], V = []; let acc = 0, prev = null;
@@ -686,6 +732,7 @@ $('setBtn').onclick = () => sheet(`<h2 style="margin-top:0">Nastavení</h2>
   <label>Pauza pod<span class="row"><button class="icon" data-k="pauseKmh" data-d="-1">−</button><b class="num" id="vP" style="width:56px;text-align:center"></b><button class="icon" data-k="pauseKmh" data-d="1">+</button></span></label>
   <label>Kalibrace náklonu při každém startu<input type="checkbox" class="sw" id="sCal"></label>
   <label>Náklon a g na obrazovce jízdy<input type="checkbox" class="sw" id="sGa"></label>
+  <label>Tmavá mapa<input type="checkbox" class="sw" id="sDm"></label>
   <label>Experimentální: rychlost do zatáček (v navigaci)<input type="checkbox" class="sw" id="sCv"></label>
   <label>Styl doporučení<span class="seg row" id="sCvS"><button data-g="0.25">Opatrně</button><button data-g="0.32">Klidně</button><button data-g="0.42">Svižně</button></span></label>
   <p>Doporučená rychlost se počítá jen z tvaru silnice v mapě. Nezná povrch, počasí, provoz ani značky, je to jen orientační pomůcka. Vždy jeď podle situace a předpisů.</p>
@@ -697,6 +744,7 @@ $('setBtn').onclick = () => sheet(`<h2 style="margin-top:0">Nastavení</h2>
   $('sheetIn').querySelectorAll('[data-k]').forEach(b => b.onclick = e => { e.preventDefault(); settings.pauseKmh = clamp(settings.pauseKmh + +b.dataset.d, 1, 15); settings.resumeKmh = settings.pauseKmh * 2; upd(); saveSettings(); });
   $('sAP').onchange = e => { settings.autoPause = e.target.checked; saveSettings(); };
   $('sCal').onchange = e => { settings.calib = e.target.checked; saveSettings(); };
+  $('sDm').checked = settings.darkMap; $('sDm').onchange = e => { settings.darkMap = e.target.checked; saveSettings(); mapLook(); };
   $('sGa').checked = settings.showGauges; $('sGa').onchange = e => { settings.showGauges = e.target.checked; saveSettings(); };
   $('sCv').checked = settings.curveAdv; $('sCv').onchange = e => { settings.curveAdv = e.target.checked; saveSettings(); };
   const segUpd = () => $('sCvS').querySelectorAll('button').forEach(b => b.classList.toggle('on', +b.dataset.g === settings.curveG));
@@ -976,7 +1024,7 @@ function navDraw() {
   live.track.bringToFront();
 }
 function navStop() {
-  nav.on = false; $('rec').classList.remove('nav-on'); $('cadv').classList.remove('on');
+  nav.on = false; nav.manDist = null; $('rec').classList.remove('nav-on'); $('cadv').classList.remove('on');
   if (nav.layer) { nav.layer.remove(); nav.layer = null; }
 }
 /* experimental: advisory speed for the next bend, from the route's geometry only.
@@ -1052,6 +1100,7 @@ function navFix(lat, lon, acc, v) {
     speak('Jste v cíli'); nav.on = false; return;
   }
   const m = r.man[k], dist = r.cum[Math.min(m.i, r.cum.length - 1)] - along;
+  nav.manDist = dist;
   navBanner(dist, m, remain);
   curveAdvice(along, v);
   const far = Math.max(250, v * 14), near = Math.max(40, v * 4);

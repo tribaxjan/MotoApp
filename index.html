@@ -128,7 +128,8 @@ h2{font:600 22px/1.1 "Barlow Condensed",sans-serif;margin:26px 0 10px}
 .aread b{display:block;font:700 21px/1.05 "Barlow Condensed";white-space:nowrap}
 .aread span{font-size:11px;color:var(--dim);white-space:nowrap}
 #anal .chart{height:130px;margin-bottom:8px}
-.dark-tiles{filter:invert(1) hue-rotate(180deg) brightness(.92) contrast(.9) saturate(.5)}
+.map-tiles{filter:saturate(.85) contrast(.97)}
+body.darkmap .map-tiles{filter:invert(1) hue-rotate(180deg) brightness(.92) contrast(.9) saturate(.5)}
 .modes{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .modes .start{font-size:clamp(19px,5.6vw,24px);min-height:96px;padding:12px 8px;margin:6px 0 4px}
 .start small{display:block;font:500 13px Barlow;margin-top:4px;opacity:.75;letter-spacing:0}
@@ -202,7 +203,8 @@ input[type=range]{width:100%;accent-color:var(--acc);height:36px}
 .sw:checked::after{left:23px}
 .toast{position:fixed;left:50%;top:calc(var(--sat) + 12px);transform:translate(-50%,-150%);background:var(--ink);color:var(--bg);padding:10px 16px;border-radius:14px;font-weight:600;z-index:2000;transition:transform .3s;max-width:90vw}
 .toast.on{transform:translate(-50%,0)}
-.leaflet-container{background:#12151a;font-family:Barlow}
+.leaflet-container{background:#f2efe9;font-family:Barlow}
+body.darkmap .leaflet-container{background:#12151a}
 .leaflet-control-attribution{background:#0e1013aa!important;color:#9aa1ab!important;font-size:10px}
 .leaflet-control-attribution a{color:#c7ccd3!important}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
@@ -319,6 +321,6 @@ input[type=range]{width:100%;accent-color:var(--acc);height:36px}
 <div class="toast" id="toast"></div>
 
 <script src="lib/leaflet.js"></script>
-<script src="app.js?v=11"></script>
+<script src="app.js?v=12"></script>
 </body>
 </html>
