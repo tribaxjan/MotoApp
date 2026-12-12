@@ -1,7 +1,7 @@
 'use strict';
 {
 const $ = id => document.getElementById(id);
-const VERSION = 13;
+const VERSION = 14;
 window.addEventListener('error', e => { if (!e.filename || /^Script error/i.test(e.message || '')) return; try { const t = document.getElementById('toast'); t.textContent = 'Chyba: ' + e.message; t.classList.add('on'); setTimeout(() => t.classList.remove('on'), 6000); } catch {} });
 const G = 9.81, D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -220,7 +220,7 @@ function defaultName(t) {
 
 /* ---------- statistics ---------- */
 function computeStats(r) {
-  const g = r.gps, s = r.s, st = { dist: 0, moving: 0, maxV: 0, maxVi: -1, avgV: 0, maxL: 0, maxR: 0, maxLi: -1, maxRi: -1, maxA: 0, maxB: 0, gain: 0, loss: 0, altMin: null, altMax: null, t100: null, hist: [0, 0, 0, 0, 0] };
+  const g = r.gps, s = r.s, st = { dist: 0, moving: 0, maxV: 0, maxVi: -1, avgV: 0, maxL: 0, maxR: 0, maxLi: -1, maxRi: -1, maxA: 0, maxB: 0, maxAi: -1, maxBi: -1, gain: 0, loss: 0, altMin: null, altMax: null, t100: null, hist: [0, 0, 0, 0, 0] };
   for (let i = 1; i < g.length; i++) {
     const a = g[i - 1], b = g[i];
     if (a[6] !== b[6]) continue;
@@ -243,7 +243,7 @@ function computeStats(r) {
       if (-l > st.maxL) { st.maxL = -l; st.maxLi = i; }
       const al = Math.abs(l); st.hist[al < 10 ? 0 : al < 20 ? 1 : al < 30 ? 2 : al < 40 ? 3 : 4] += dt;
     }
-    if (v >= 5) { if (a > st.maxA) st.maxA = a; if (-a > st.maxB) st.maxB = -a; }
+    if (v >= 5) { if (a > st.maxA) { st.maxA = a; st.maxAi = i; } if (-a > st.maxB) { st.maxB = -a; st.maxBi = i; } }
     if (v <= 3 || (dt >= 1 && v <= 15)) low = t;   // dt>=1: resumed after auto-pause
     else if (v >= 100 && low !== null) { const x = (t - low) / 1000; if (x > 1.5 && (st.t100 === null || x < st.t100)) st.t100 = x; low = null; }
   }
@@ -482,7 +482,15 @@ function routeLayer(r, map) {
   }
   const pin = (p, col, txt) => L_.circleMarker([p[1], p[2]], { radius: 7, color: '#0e1013', weight: 3, fillColor: col, fillOpacity: 1 }).bindTooltip(txt).addTo(grp);
   if (g.length) { pin(g[0], '#7bd88f', 'Start'); pin(g[g.length - 1], '#ff3b5c', 'Cíl'); }
-  if (r.stats.maxVi >= 0) pin(g[r.stats.maxVi], '#ff5a1f', 'Max ' + Math.round(r.stats.maxV) + ' km/h');
+  // record badges: each kind has its own colour and symbol
+  const st = r.stats && r.stats.maxAi !== undefined ? r.stats : computeStats(r), gt = g.map(p => p[0]);
+  const atS = i => { const p = g[bs(gt, r.s[i][0])]; return p; };
+  const badge = (p, cls, html) => p && L_.marker([p[1], p[2]], { icon: L_.divIcon({ className: 'rb ' + cls, html, iconSize: null }), zIndexOffset: 500 }).addTo(grp);
+  if (st.maxVi >= 0) badge(g[st.maxVi], 'rb-v', '⚡ ' + Math.round(st.maxV) + ' km/h');
+  if (st.maxAi >= 0 && st.maxA >= 0.05) badge(atS(st.maxAi), 'rb-a', '▲ ' + st.maxA.toFixed(2) + ' g');
+  if (st.maxBi >= 0 && st.maxB >= 0.05) badge(atS(st.maxBi), 'rb-b', '▼ ' + st.maxB.toFixed(2) + ' g');
+  if (st.maxLi >= 0 && st.maxL >= 5) badge(atS(st.maxLi), 'rb-l', '◀ ' + Math.round(st.maxL) + '°');
+  if (st.maxRi >= 0 && st.maxR >= 5) badge(atS(st.maxRi), 'rb-l', Math.round(st.maxR) + '° ▶');
   return grp;
 }
 // OpenStreetMap tiles, darkened with a CSS filter (.dark-tiles) to match the app
@@ -1075,6 +1083,18 @@ function navBanner(dist, m, remain) {
   const r = nav.r, tLeft = r.len ? r.time * remain / r.len : 0, eta = new Date(Date.now() + tLeft * 1000);
   $('navs').textContent = `zbývá ${fDist(remain)} · příjezd ${eta.toLocaleTimeString('cs-CZ', { hour: '2-digit', minute: '2-digit' })}`;
 }
+function navArrived(m) {
+  nav.on = false; nav.manDist = null;
+  navBanner(0, m, 0); $('nText').textContent = 'Jste v cíli';
+  $('cadv').classList.remove('on');
+  speak('Jste v cíli');
+  if (navigator.vibrate) navigator.vibrate([80, 60, 80]);
+  sheet(`<h2 style="margin-top:0">🏁 Jste v cíli</h2><p>Ukončit navigaci?</p><div class="btns"><button id="arEnd" style="background:var(--acc);color:#140a05">Ukončit a uložit jízdu</button><button id="arNav">Ukončit navigaci, jet dál volně</button><button id="arNo">Zatím ne</button></div>`, () => {
+    $('arEnd').onclick = () => { closeSheet(); stopRide(); };
+    $('arNav').onclick = () => { closeSheet(); navStop(); };
+    $('arNo').onclick = closeSheet;
+  });
+}
 function navFix(lat, lon, acc, v) {
   if (!nav.on || !nav.r || nav.busy) return;
   const r = nav.r, P = r.pts, kx = Math.cos(lat * D2R) * 111320, ky = 110540;
@@ -1094,10 +1114,10 @@ function navFix(lat, lon, acc, v) {
   if (best > 50 && acc < 35) nav.off++; else nav.off = 0;
   if (nav.off >= 3 && Date.now() - nav.lastRe > 15000) { navReroute(lat, lon); return; }
   const k = r.man.findIndex(m => r.cum[Math.min(m.i, r.cum.length - 1)] > along + 3);
-  const last = r.man.length - 1;
-  if (k < 0 || (k === last && r.cum[r.man[last].i] - along < 30)) {
-    navBanner(0, r.man[last], 0); $('nText').textContent = 'Jsi v cíli';
-    speak('Jste v cíli'); nav.on = false; return;
+  const last = r.man.length - 1, E = P[P.length - 1];
+  const toEnd = Math.hypot((E[1] - lon) * kx, (E[0] - lat) * ky);       // straight-line distance to the destination
+  if (k < 0 || (k === last && r.cum[r.man[last].i] - along < 30) || (nav.reached >= r.legEnds.length - 1 && (toEnd < 40 || (toEnd < 80 && v < 3)))) {
+    navArrived(r.man[last]); return;
   }
   const m = r.man[k], dist = r.cum[Math.min(m.i, r.cum.length - 1)] - along;
   nav.manDist = dist;

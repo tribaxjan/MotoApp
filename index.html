@@ -142,6 +142,14 @@ body.darkmap .map-tiles{filter:invert(1) hue-rotate(180deg) brightness(.92) cont
 .wp span small{display:block;font-size:12px;color:var(--dim);overflow:hidden;text-overflow:ellipsis}
 .wp.flash{animation:flash .9s ease-out}
 @keyframes flash{from{background:#2fd3c755}to{background:var(--panel)}}
+.rb{width:auto!important;height:auto!important}
+.rb>*,.rb{white-space:nowrap}
+.rb{transform-origin:0 0;padding:3px 8px 3px 7px;margin:-30px 0 0 -14px!important;border-radius:9px;font:700 13px/1.2 "Barlow Condensed",sans-serif;border:2px solid #0e1013;box-shadow:0 2px 6px #0008;position:absolute}
+.rb::after{content:"";position:absolute;left:10px;bottom:-7px;border:5px solid transparent;border-top-color:inherit}
+.rb-v{background:#ff5a1f;color:#140a05}
+.rb-a{background:#7bd88f;color:#06240f}
+.rb-b{background:#ff3b5c;color:#fff}
+.rb-l{background:#2fd3c3;color:#062320}
 .wpm{width:28px;height:28px;margin:-14px 0 0 -14px;border-radius:50%;display:grid;place-items:center;background:#f5c542;color:#1a1400;font:700 15px "Barlow Condensed",sans-serif;border:3px solid #0e1013;box-shadow:0 2px 6px #000a}
 .wpm.dest{background:#ff3b5c;color:#fff}
 .wp button{min-height:40px;width:40px;padding:0;background:transparent;color:var(--dim);flex:none}
@@ -321,6 +329,6 @@ body.darkmap .leaflet-container{background:#12151a}
 <div class="toast" id="toast"></div>
 
 <script src="lib/leaflet.js"></script>
-<script src="app.js?v=13"></script>
+<script src="app.js?v=14"></script>
 </body>
 </html>
