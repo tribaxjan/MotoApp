@@ -1,7 +1,7 @@
 'use strict';
 {
 const $ = id => document.getElementById(id);
-const VERSION = 15;
+const VERSION = 16;
 window.addEventListener('error', e => { if (!e.filename || /^Script error/i.test(e.message || '')) return; try { const t = document.getElementById('toast'); t.textContent = 'Chyba: ' + e.message; t.classList.add('on'); setTimeout(() => t.classList.remove('on'), 6000); } catch {} });
 const G = 9.81, D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -771,9 +771,11 @@ $('setBtn').onclick = () => sheet(`<h2 style="margin-top:0">Nastavení</h2>
 });
 
 /* ---------- testers: invite, feedback, what's new, update check ---------- */
+const FEEDBACK_MAIL = 'betatesterucet@gmail.com';
 const INVITE_URL = new URL('pozvanka.html', location.href).href;
 // Newest first. Add a line for each release so testers see what changed.
 const CHANGES = {
+  16: ['Zpětná vazba se posílá rovnou e-mailem'],
   15: ['Aplikace pro Android ke stažení (APK)', 'Pozvánka pro testery a návod k instalaci na iPhone i Android', 'Zpětná vazba přímo z aplikace (Nastavení › Testování)', 'Upozornění na novou verzi a přehled novinek'],
   14: ['Příjezd do cíle s dotazem na ukončení jízdy', 'Rekordy jízdy (max. rychlost, náklon, g) na mapě'],
   13: ['Navigace: start nad mapou, volby trasy dole'],
@@ -793,12 +795,14 @@ function deviceInfo() {
 }
 function feedback() {
   sheet(`<h2 style="margin-top:0">Zpětná vazba</h2>
-  <p>Co nefungovalo, co chybí nebo co se ti líbí? Po odeslání si vybereš, komu zprávu pošleš (SMS, WhatsApp, Messenger, e-mail).</p>
+  <p>Co nefungovalo, co chybí nebo co se ti líbí? Zpráva se otevře v e-mailu, stačí ji odeslat.</p>
   <textarea id="fbT" rows="6" style="width:100%;font:inherit;color:var(--ink);background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:12px;-webkit-user-select:text;user-select:text" placeholder="Např. na dálnici ukazoval náklon 20° na rovince…"></textarea>
   <p class="sub">Přiloží se: ${esc(deviceInfo())}</p>
-  <div class="btns"><button id="fbOk" style="background:var(--acc);color:#140a05">Odeslat</button><button id="fbNo">Zrušit</button></div>`, () => {
+  <div class="btns"><button id="fbOk" style="background:var(--acc);color:#140a05">Odeslat e-mailem</button><button id="fbAlt">Poslat jinak (WhatsApp, SMS…)</button><button id="fbNo">Zrušit</button></div>`, () => {
     $('fbNo').onclick = closeSheet;
-    $('fbOk').onclick = () => { const t = $('fbT').value.trim(); if (!t) { toast('Napiš pár slov'); return; } shareText('Moto Jízda: zpětná vazba', t + '\n\n(' + deviceInfo() + ')'); closeSheet(); };
+    const msg = () => { const t = $('fbT').value.trim(); if (!t) toast('Napiš pár slov'); return t && t + '\n\n(' + deviceInfo() + ')'; };
+    $('fbOk').onclick = () => { const m = msg(); if (!m) return; location.href = 'mailto:' + FEEDBACK_MAIL + '?subject=' + encodeURIComponent('Moto Jízda: zpětná vazba (verze ' + VERSION + ')') + '&body=' + encodeURIComponent(m); closeSheet(); };
+    $('fbAlt').onclick = () => { const m = msg(); if (!m) return; shareText('Moto Jízda: zpětná vazba', m); closeSheet(); };
   });
 }
 function whatsNew(since) {
