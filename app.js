@@ -774,12 +774,13 @@ $('setBtn').onclick = () => sheet(`<h2 style="margin-top:0">Nastavení</h2>
 const INVITE_URL = new URL('pozvanka.html', location.href).href;
 // Newest first. Add a line for each release so testers see what changed.
 const CHANGES = {
-  15: ['Pozvánka pro testery a návod k instalaci na iPhone i Android', 'Zpětná vazba přímo z aplikace (Nastavení › Testování)', 'Upozornění na novou verzi a přehled novinek'],
+  15: ['Aplikace pro Android ke stažení (APK)', 'Pozvánka pro testery a návod k instalaci na iPhone i Android', 'Zpětná vazba přímo z aplikace (Nastavení › Testování)', 'Upozornění na novou verzi a přehled novinek'],
   14: ['Příjezd do cíle s dotazem na ukončení jízdy', 'Rekordy jízdy (max. rychlost, náklon, g) na mapě'],
   13: ['Navigace: start nad mapou, volby trasy dole'],
   12: ['Světlá mapa jako výchozí, tmavá v nastavení', 'Zoom podle rychlosti', 'Oprava zaseknutého přetížení'],
 };
 function shareText(title, text, url) {
+  if (CAP?.Share) { CAP.Share.share({ title, text, url, dialogTitle: title }).catch(() => {}); return; }
   if (navigator.share) { navigator.share({ title, text, url }).catch(() => {}); return; }
   const all = text + (url ? ' ' + url : '');
   (navigator.clipboard ? navigator.clipboard.writeText(all) : Promise.reject()).then(() => toast('Zkopírováno, vlož do zprávy'), () => prompt('Zkopíruj a pošli:', all));
@@ -787,7 +788,7 @@ function shareText(title, text, url) {
 function deviceInfo() {
   const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.exec(ua), and = /Android [\d.]+/.exec(ua);
   const osv = ios ? 'iOS ' + ((/OS (\d+[_\d]*)/.exec(ua) || [, '?'])[1]).replace(/_/g, '.') : and ? and[0] : navigator.platform;
-  const inst = matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'z plochy' : 'v prohlížeči';
+  const inst = CAP ? 'Android aplikace' : matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'z plochy' : 'v prohlížeči';
   return `Moto Jízda verze ${VERSION}, ${osv}, ${inst}, displej ${screen.width}×${screen.height}`;
 }
 function feedback() {
@@ -827,7 +828,14 @@ async function checkUpdate() {
 }
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
 
-function download(name, text, type) {
+// Inside the Android app (Capacitor shell) the WebView can't download or share files itself: use the native plugins.
+const CAP = window.Capacitor?.isNativePlatform?.() ? window.Capacitor.Plugins : null;
+async function download(name, text, type) {
+  if (CAP?.Filesystem && CAP?.Share) {
+    try { const { uri } = await CAP.Filesystem.writeFile({ path: name, data: text, directory: 'CACHE', encoding: 'utf8' }); await CAP.Share.share({ title: name, files: [uri] }); }
+    catch (e) { if (!/cancel/i.test(e?.message || '')) toast('Soubor nejde uložit'); }
+    return;
+  }
   const blob = new Blob([text], { type });
   const f = new File([blob], name, { type });
   if (navigator.canShare && navigator.canShare({ files: [f] })) { navigator.share({ files: [f], title: name }).catch(() => {}); return; }

@@ -1,0 +1,10 @@
+{
+  "appId": "cz.tribax.motojizda",
+  "appName": "Moto Jízda",
+  "webDir": "www",
+  "server": {
+    "url": "https://tribaxjan.github.io/MotoApp/",
+    "errorPath": "offline.html"
+  },
+  "android": { "backgroundColor": "#0e1013" }
+}

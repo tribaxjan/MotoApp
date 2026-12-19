@@ -28,7 +28,7 @@ h2{font:700 24px/1.1 "Barlow Condensed",sans-serif;margin:28px 0 10px}
 ol{margin:0;padding-left:22px}
 li{margin:6px 0}
 b.k{background:var(--panel2);border-radius:6px;padding:1px 7px;font-weight:600;white-space:nowrap}
-.btn{display:block;width:100%;text-align:center;text-decoration:none;border:0;border-radius:16px;min-height:56px;line-height:56px;font:700 21px "Barlow Condensed",sans-serif;background:var(--acc);color:#140a05;margin:14px 0 4px;cursor:pointer}
+.btn{display:block;width:100%;text-align:center;text-decoration:none;border:0;border-radius:16px;min-height:56px;font:700 21px/56px "Barlow Condensed",sans-serif;background:var(--acc);color:#140a05;margin:14px 0 4px;cursor:pointer}
 .btn.alt{background:var(--panel2);color:var(--ink)}
 .hide{display:none}
 ul{padding-left:20px;margin:0}
@@ -39,7 +39,6 @@ ul{padding-left:20px;margin:0}
   <div class="hero"><img src="icon-192.png" alt=""><div><h1>Moto Jízda</h1><div class="sub">Pozvánka k testování</div></div></div>
   <p>Aplikace zaznamená jízdu na motorce: trasu, rychlost, náklon, zrychlení a brzdění. Má i navigaci po silnicích pro motorky. Je to zkušební verze, takže budu rád za každou poznámku.</p>
 
-  <button class="btn hide" id="inst">Nainstalovat aplikaci</button>
   <a class="btn alt" href="./" id="open">Otevřít aplikaci</a>
 
   <h2>Instalace</h2>
@@ -54,11 +53,14 @@ ul{padding-left:20px;margin:0}
   </div>
   <div class="card" id="and">
     <h3>Android</h3>
+    <a class="btn" href="https://github.com/tribaxjan/MotoApp/releases/download/android/moto-jizda.apk">Stáhnout aplikaci (APK)</a>
     <ol>
-      <li>Otevři tuhle stránku v <b>Chrome</b>.</li>
-      <li>Klepni na tlačítko <b class="k">Nainstalovat aplikaci</b> nahoře, nebo v menu ⋮ zvol <b class="k">Přidat na plochu</b> › <b class="k">Instalovat</b>.</li>
-      <li>Spouštěj aplikaci z ikony na ploše a povol polohu.</li>
+      <li>Klepni na tlačítko výše a stáhni soubor <b>moto-jizda.apk</b>.</li>
+      <li>Otevři ho (v oznámení nebo ve složce Stažené soubory).</li>
+      <li>Když se telefon zeptá, povol <b class="k">Instalace neznámých aplikací</b> pro prohlížeč, vrať se a dej <b class="k">Instalovat</b>. Google Play Protect může varovat, že aplikaci nezná: zvol <b class="k">Přesto nainstalovat</b>.</li>
+      <li>Spusť Moto Jízdu a povol polohu. Novinky se pak stahují samy, soubor už znovu stahovat nemusíš.</li>
     </ol>
+    <p class="sub">Nechceš instalovat soubor? Otevři tuhle stránku v Chrome a v menu ⋮ zvol <b class="k">Přidat na plochu</b> › <b class="k">Instalovat</b>.</p>
   </div>
 
   <h2>Při jízdě</h2>
@@ -81,9 +83,6 @@ if (ios || and) {                       // the reader's own phone first, highlig
   const me = document.getElementById(ios ? 'ios' : 'and'), other = document.getElementById(ios ? 'and' : 'ios');
   me.classList.add('me'); other.parentNode.insertBefore(me, other);
 }
-let ev = null;
-addEventListener('beforeinstallprompt', e => { e.preventDefault(); ev = e; document.getElementById('inst').classList.remove('hide'); });
-document.getElementById('inst').onclick = async () => { if (!ev) return; ev.prompt(); await ev.userChoice; ev = null; document.getElementById('inst').classList.add('hide'); };
 if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>

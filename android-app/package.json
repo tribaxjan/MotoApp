@@ -1,0 +1,13 @@
+{
+  "name": "moto-jizda-android",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Android obal (Capacitor) pro webovou aplikaci Moto Jízda",
+  "dependencies": {
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/cli": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
+    "@capacitor/filesystem": "^9.0.0",
+    "@capacitor/share": "^9.0.2"
+  }
+}
