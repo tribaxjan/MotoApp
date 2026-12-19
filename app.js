@@ -1,7 +1,7 @@
 'use strict';
 {
 const $ = id => document.getElementById(id);
-const VERSION = 14;
+const VERSION = 15;
 window.addEventListener('error', e => { if (!e.filename || /^Script error/i.test(e.message || '')) return; try { const t = document.getElementById('toast'); t.textContent = 'Chyba: ' + e.message; t.classList.add('on'); setTimeout(() => t.classList.remove('on'), 6000); } catch {} });
 const G = 9.81, D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -745,6 +745,9 @@ $('setBtn').onclick = () => sheet(`<h2 style="margin-top:0">Nastavení</h2>
   <label>Styl doporučení<span class="seg row" id="sCvS"><button data-g="0.25">Opatrně</button><button data-g="0.32">Klidně</button><button data-g="0.42">Svižně</button></span></label>
   <p>Doporučená rychlost se počítá jen z tvaru silnice v mapě. Nezná povrch, počasí, provoz ani značky, je to jen orientační pomůcka. Vždy jeď podle situace a předpisů.</p>
   <p>Náklon se počítá z gyroskopu a rychlosti. Směr jízdy a stranu otáčení se aplikace naučí sama během prvních zatáček; po přesunutí držáku zresetuj senzory.</p>
+  <h2>Testování</h2>
+  <p>Aplikace se aktualizuje sama. Kamarádům pošli odkaz na pozvánku, najdou tam návod pro iPhone i Android.</p>
+  <div class="btns"><button id="sInv">Pozvat kamaráda k testování</button><button id="sFb">Poslat zpětnou vazbu</button><button id="sNew">Co je nového</button></div>
   <div class="btns"><button id="sReset">Resetovat kalibraci senzorů</button><button id="sDemo">Přidat ukázkovou jízdu</button><button id="sExp">Zálohovat všechny jízdy</button><label style="border:0;padding:0;display:block"><span class="sub">Obnovit ze zálohy</span><input type="file" id="sImp" accept=".json,application/json" style="margin-top:6px;color:var(--dim)"></label><button id="sOk" style="background:var(--acc);color:#140a05">Hotovo</button></div>`, () => {
   $('sAP').checked = settings.autoPause; $('sCal').checked = settings.calib;
   const upd = () => { $('vP').textContent = settings.pauseKmh + ' km/h'; };
@@ -762,7 +765,67 @@ $('setBtn').onclick = () => sheet(`<h2 style="margin-top:0">Nastavení</h2>
   $('sExp').onclick = async () => download('moto-jizdy-zaloha.json', JSON.stringify(await DB.all()), 'application/json');
   $('sImp').onchange = async e => { try { const arr = JSON.parse(await e.target.files[0].text()); for (const r of arr) if (r.id && r.gps) await DB.put(r); toast('Obnoveno ' + arr.length + ' jízd'); closeSheet(); renderHome(); } catch { toast('Soubor nejde načíst'); } };
   $('sOk').onclick = closeSheet;
+  $('sInv').onclick = () => shareText('Zkus moji appku na motorku', 'Ahoj, dělám appku na záznam jízdy na motorce. Nainstaluj si ji odsud a dej vědět, co ti nefunguje:', INVITE_URL);
+  $('sFb').onclick = feedback;
+  $('sNew').onclick = () => whatsNew(0);
 });
+
+/* ---------- testers: invite, feedback, what's new, update check ---------- */
+const INVITE_URL = new URL('pozvanka.html', location.href).href;
+// Newest first. Add a line for each release so testers see what changed.
+const CHANGES = {
+  15: ['Pozvánka pro testery a návod k instalaci na iPhone i Android', 'Zpětná vazba přímo z aplikace (Nastavení › Testování)', 'Upozornění na novou verzi a přehled novinek'],
+  14: ['Příjezd do cíle s dotazem na ukončení jízdy', 'Rekordy jízdy (max. rychlost, náklon, g) na mapě'],
+  13: ['Navigace: start nad mapou, volby trasy dole'],
+  12: ['Světlá mapa jako výchozí, tmavá v nastavení', 'Zoom podle rychlosti', 'Oprava zaseknutého přetížení'],
+};
+function shareText(title, text, url) {
+  if (navigator.share) { navigator.share({ title, text, url }).catch(() => {}); return; }
+  const all = text + (url ? ' ' + url : '');
+  (navigator.clipboard ? navigator.clipboard.writeText(all) : Promise.reject()).then(() => toast('Zkopírováno, vlož do zprávy'), () => prompt('Zkopíruj a pošli:', all));
+}
+function deviceInfo() {
+  const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.exec(ua), and = /Android [\d.]+/.exec(ua);
+  const osv = ios ? 'iOS ' + ((/OS (\d+[_\d]*)/.exec(ua) || [, '?'])[1]).replace(/_/g, '.') : and ? and[0] : navigator.platform;
+  const inst = matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'z plochy' : 'v prohlížeči';
+  return `Moto Jízda verze ${VERSION}, ${osv}, ${inst}, displej ${screen.width}×${screen.height}`;
+}
+function feedback() {
+  sheet(`<h2 style="margin-top:0">Zpětná vazba</h2>
+  <p>Co nefungovalo, co chybí nebo co se ti líbí? Po odeslání si vybereš, komu zprávu pošleš (SMS, WhatsApp, Messenger, e-mail).</p>
+  <textarea id="fbT" rows="6" style="width:100%;font:inherit;color:var(--ink);background:var(--panel2);border:1px solid var(--line);border-radius:14px;padding:12px;-webkit-user-select:text;user-select:text" placeholder="Např. na dálnici ukazoval náklon 20° na rovince…"></textarea>
+  <p class="sub">Přiloží se: ${esc(deviceInfo())}</p>
+  <div class="btns"><button id="fbOk" style="background:var(--acc);color:#140a05">Odeslat</button><button id="fbNo">Zrušit</button></div>`, () => {
+    $('fbNo').onclick = closeSheet;
+    $('fbOk').onclick = () => { const t = $('fbT').value.trim(); if (!t) { toast('Napiš pár slov'); return; } shareText('Moto Jízda: zpětná vazba', t + '\n\n(' + deviceInfo() + ')'); closeSheet(); };
+  });
+}
+function whatsNew(since) {
+  const vs = Object.keys(CHANGES).map(Number).filter(v => v > since).sort((a, b) => b - a);
+  if (!vs.length) return;
+  sheet(`<h2 style="margin-top:0">Co je nového</h2>` + vs.map(v => `<p><b>Verze ${v}</b></p><ul style="margin:0 0 8px;padding-left:20px;color:var(--dim)">${CHANGES[v].map(c => `<li>${esc(c)}</li>`).join('')}</ul>`).join('') +
+    `<div class="btns"><button id="wnOk" style="background:var(--acc);color:#140a05">Super</button></div>`, () => { $('wnOk').onclick = closeSheet; });
+}
+function seenVersion() {
+  const last = +localStorage.getItem('moto-seen-ver') || 0;
+  localStorage.setItem('moto-seen-ver', VERSION);
+  if (last && last < VERSION) whatsNew(last);    // not on the very first launch
+}
+// An app left open on the home screen can live for days: when it comes back to the front, ask the server for the current version.
+let updChecked = 0;
+async function checkUpdate() {
+  if (rec || Date.now() - updChecked < 10 * 60e3 || location.protocol !== 'https:') return;
+  updChecked = Date.now();
+  try {
+    const v = (await (await fetch('version.json', { cache: 'no-store' })).json()).version;
+    if (v > VERSION && !rec) sheet(`<h2 style="margin-top:0">Nová verze ${v}</h2><p>Je připravená aktualizace. Načtení trvá pár vteřin, uložené jízdy zůstanou.</p>
+      <div class="btns"><button id="upOk" style="background:var(--acc);color:#140a05">Aktualizovat</button><button id="upNo">Později</button></div>`, () => {
+        $('upNo').onclick = closeSheet;
+        $('upOk').onclick = async () => { try { const r = await navigator.serviceWorker?.getRegistration(); await r?.update(); } catch {} location.reload(); };
+      });
+  } catch {}
+}
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkUpdate(); });
 
 function download(name, text, type) {
   const blob = new Blob([text], { type });
@@ -1155,5 +1218,7 @@ async function navReroute(lat, lon) {
   if ($('ver')) $('ver').textContent = 'verze ' + VERSION;
   renderHome();
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+  seenVersion();
+  setTimeout(checkUpdate, 5000);
 })();
 }

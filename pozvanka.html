@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<title>Moto Jízda: pozvánka k testování</title>
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0e1013">
+<meta property="og:title" content="Moto Jízda: pozvánka k testování">
+<meta property="og:description" content="Záznam jízdy na motorce: trasa, rychlost, náklon, zrychlení a brzdění. Nainstaluj si ji na iPhone nebo Android.">
+<meta property="og:image" content="icon-512.png">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0e1013;--panel:#181b20;--panel2:#20242b;--line:#2b3038;--ink:#f2f3f5;--dim:#9aa1ab;--acc:#ff5a1f;color-scheme:dark}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:17px/1.5 Barlow,system-ui,sans-serif;padding:calc(20px + env(safe-area-inset-top)) 18px calc(30px + env(safe-area-inset-bottom))}
+main{max-width:520px;margin:0 auto}
+.hero{display:flex;gap:16px;align-items:center;margin-bottom:8px}
+.hero img{width:72px;height:72px;border-radius:18px}
+h1{font:700 34px/1.05 "Barlow Condensed",sans-serif;margin:0}
+h2{font:700 24px/1.1 "Barlow Condensed",sans-serif;margin:28px 0 10px}
+.sub{color:var(--dim)}
+.card{background:var(--panel);border-radius:18px;padding:16px 18px;margin:12px 0}
+.card.me{outline:2px solid var(--acc)}
+.card h3{margin:0 0 8px;font:600 21px/1.1 "Barlow Condensed",sans-serif}
+ol{margin:0;padding-left:22px}
+li{margin:6px 0}
+b.k{background:var(--panel2);border-radius:6px;padding:1px 7px;font-weight:600;white-space:nowrap}
+.btn{display:block;width:100%;text-align:center;text-decoration:none;border:0;border-radius:16px;min-height:56px;line-height:56px;font:700 21px "Barlow Condensed",sans-serif;background:var(--acc);color:#140a05;margin:14px 0 4px;cursor:pointer}
+.btn.alt{background:var(--panel2);color:var(--ink)}
+.hide{display:none}
+ul{padding-left:20px;margin:0}
+</style>
+</head>
+<body>
+<main>
+  <div class="hero"><img src="icon-192.png" alt=""><div><h1>Moto Jízda</h1><div class="sub">Pozvánka k testování</div></div></div>
+  <p>Aplikace zaznamená jízdu na motorce: trasu, rychlost, náklon, zrychlení a brzdění. Má i navigaci po silnicích pro motorky. Je to zkušební verze, takže budu rád za každou poznámku.</p>
+
+  <button class="btn hide" id="inst">Nainstalovat aplikaci</button>
+  <a class="btn alt" href="./" id="open">Otevřít aplikaci</a>
+
+  <h2>Instalace</h2>
+  <div class="card" id="ios">
+    <h3>iPhone</h3>
+    <ol>
+      <li>Otevři tuhle stránku v <b>Safari</b> (z Messengeru nebo WhatsAppu klepni na ⋯ a zvol Otevřít v Safari).</li>
+      <li>Klepni na <b class="k">Sdílet</b> (čtverec se šipkou nahoru) dole na liště.</li>
+      <li>Sjeď dolů a zvol <b class="k">Přidat na plochu</b>, potom <b class="k">Přidat</b>.</li>
+      <li>Spouštěj aplikaci z ikony na ploše a povol polohu a pohybové senzory.</li>
+    </ol>
+  </div>
+  <div class="card" id="and">
+    <h3>Android</h3>
+    <ol>
+      <li>Otevři tuhle stránku v <b>Chrome</b>.</li>
+      <li>Klepni na tlačítko <b class="k">Nainstalovat aplikaci</b> nahoře, nebo v menu ⋮ zvol <b class="k">Přidat na plochu</b> › <b class="k">Instalovat</b>.</li>
+      <li>Spouštěj aplikaci z ikony na ploše a povol polohu.</li>
+    </ol>
+  </div>
+
+  <h2>Při jízdě</h2>
+  <div class="card"><ul>
+    <li>Telefon pevně v držáku na řidítkách, displej nechej zapnutý a aplikaci v popředí. Na pozadí se poloha nezaznamenává.</li>
+    <li>Jízdy zůstávají jen v tvém telefonu, nikam se neposílají.</li>
+    <li>Navigace i rychlost do zatáček jsou jen pomůcka. Jeď vždy podle situace a předpisů.</li>
+  </ul></div>
+
+  <h2>Aktualizace a zpětná vazba</h2>
+  <div class="card"><ul>
+    <li>Nové verze se stáhnou samy. Když je nějaká připravená, aplikace nabídne <b class="k">Aktualizovat</b> a ukáže, co je nového.</li>
+    <li>Chybu nebo nápad pošli přes <b class="k">Nastavení</b> › <b class="k">Poslat zpětnou vazbu</b>. Verze aplikace a typ telefonu se přiloží samy.</li>
+  </ul></div>
+</main>
+<script>
+const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.test(ua) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1), and = /Android/.test(ua);
+const main = document.querySelector('main');
+if (ios || and) {                       // the reader's own phone first, highlighted
+  const me = document.getElementById(ios ? 'ios' : 'and'), other = document.getElementById(ios ? 'and' : 'ios');
+  me.classList.add('me'); other.parentNode.insertBefore(me, other);
+}
+let ev = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); ev = e; document.getElementById('inst').classList.remove('hide'); });
+document.getElementById('inst').onclick = async () => { if (!ev) return; ev.prompt(); await ev.userChoice; ev = null; document.getElementById('inst').classList.add('hide'); };
+if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => {});
+</script>
+</body>
+</html>

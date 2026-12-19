@@ -5,3 +5,12 @@ Webová aplikace (PWA) pro záznam jízdy na motorce: GPS trasa, rychlost, zrych
 Otevři v Safari na iPhonu, klepni na Sdílet → Přidat na plochu.
 
 Náklon se počítá z gyroskopu a rychlosti (sin φ = v·ω/g), protože akcelerometr na motorce náklon nevidí. Data zůstávají jen v telefonu (IndexedDB).
+
+## Testeři a nové verze
+
+Pozvánka pro kamarády (iPhone i Android): `pozvanka.html`, tedy https://tribaxjan.github.io/MotoApp/pozvanka.html
+
+Při každém vydání:
+1. Zvyš `VERSION` v `app.js`, `?v=` v `index.html` a `sw.js`, verzi cache v `sw.js` a číslo v `version.json`.
+2. Přidej řádek do `CHANGES` v `app.js` (testerům se ukáže v okně Co je nového).
+3. Push na `main`. Otevřené aplikace při návratu do popředí nabídnou Aktualizovat.
