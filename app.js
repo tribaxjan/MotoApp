@@ -1,7 +1,7 @@
 'use strict';
 {
 const $ = id => document.getElementById(id);
-const VERSION = 16;
+const VERSION = 17;
 window.addEventListener('error', e => { if (!e.filename || /^Script error/i.test(e.message || '')) return; try { const t = document.getElementById('toast'); t.textContent = 'Chyba: ' + e.message; t.classList.add('on'); setTimeout(() => t.classList.remove('on'), 6000); } catch {} });
 const G = 9.81, D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -12,7 +12,7 @@ const LS = {
   get(k, d) { try { const v = localStorage.getItem(k); return v ? JSON.parse(v) : d; } catch { return d; } },
   set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
 };
-const settings = Object.assign({ autoPause: true, pauseKmh: 4, resumeKmh: 8, calib: true, liveMap: true, headUp: true, showGauges: false, curveAdv: false, curveG: 0.32, darkMap: false }, LS.get('moto.settings', {}));
+const settings = Object.assign({ autoPause: true, pauseKmh: 4, resumeKmh: 8, calib: true, liveMap: true, headUp: true, showGauges: false, curveAdv: false, curveG: 0.32, darkMap: false, hideBar: true, leanMap: false }, LS.get('moto.settings', {}));
 const saveSettings = () => LS.set('moto.settings', settings);
 const defaultCal = () => ({ u: null, f: [0, 0, 0], fN: 0, sAcc: 0, sN: 0, sgn: -1 });
 let cal = Object.assign(defaultCal(), LS.get('moto.cal', {}));
@@ -396,7 +396,7 @@ async function startRide(plan) {
   watchId = navigator.geolocation.watchPosition(onPos, err => { $('gpsTxt').textContent = err.code === 1 ? 'GPS zakázána' : 'GPS chyba'; if (err.code === 1) toast('Povol polohu: Nastavení › Soukromí › Polohové služby'); }, { enableHighAccuracy: true, maximumAge: 0, timeout: 20000 });
   await keepAwake();
   show('rec'); drawTicks();
-  $('rec').classList.toggle('nogauges', !settings.showGauges); $('cadv').classList.remove('on');
+  $('rec').classList.toggle('nogauges', !settings.showGauges); $('rec').classList.toggle('leanmap', !!settings.leanMap); bar.touch = Date.now(); barShow(true); $('cadv').classList.remove('on');
   if (plan && !settings.liveMap) { settings.liveMap = true; saveSettings(); }
   liveMapInit(true);
   if (plan) navStart(plan); else navStop();
@@ -419,6 +419,8 @@ function tick() {
   const lean = rec.paused ? 0 : clamp(rec.lean, -65, 65);
   $('needle').setAttribute('transform', `rotate(${lean * 1.3846} 120 120)`); // 65° on gauge = 90° on dial
   $('leanNow').textContent = Math.abs(Math.round(lean)) + '°';
+  if (settings.leanMap && settings.liveMap) mapLean(lean);
+  barTick();
   $('mL').textContent = Math.round(rec.maxL) + '°'; $('mR').textContent = Math.round(rec.maxR) + '°';
   $('leanMaxL').setAttribute('d', arc(-rec.maxL)); $('leanMaxR').setAttribute('d', arc(rec.maxR));
   const g = rec.paused ? 0 : clamp(rec.g, -1.2, 1.2), f = $('gFill'), pct = Math.abs(g) / 1.2 * 50;
@@ -441,6 +443,34 @@ function drawTicks() {
   for (let a = -60; a <= 60; a += 10) { const t = (a * 1.3846 - 90) * D2R, r1 = a % 30 ? 74 : 68; s += `<line x1="${120 + r1 * Math.cos(t)}" y1="${120 + r1 * Math.sin(t)}" x2="${120 + 80 * Math.cos(t)}" y2="${120 + 80 * Math.sin(t)}"/>`; }
   $('ticks').innerHTML = s;
 }
+/* wide lean gauge under the live map (setting "Náklon na mapě"): big number + bar filling to the side you lean, readable at a glance */
+function mapLean(lean) {
+  const d = clamp(lean, -60, 60), a = Math.abs(d), f = $('wlFill');
+  if (!$('wlTicks').firstChild) $('wlTicks').innerHTML = [-45, -30, -15, 15, 30, 45].map(x => `<i style="left:${50 + x / 60 * 50}%"></i>`).join('');
+  const c = a >= 45 ? 'var(--acc)' : a >= 30 ? '#f5c542' : 'var(--cyan)';
+  $('rec').style.setProperty('--wlc', c);
+  f.style.left = d < 0 ? (50 + d / 60 * 50) + '%' : '50%'; f.style.width = a / 60 * 50 + '%';
+  $('wlNow').textContent = Math.round(a) + '°';
+  $('wlL').classList.toggle('on', d <= -3); $('wlR').classList.toggle('on', d >= 3);
+}
+
+/* bottom bar (Pauza / STOP) slides away while riding; a touch anywhere brings it back for a few seconds */
+const bar = { touch: 0, hidden: false };
+function barShow(show) {
+  const el = document.querySelector('#rec .rbtns');
+  if (bar.hidden === !show) return;
+  bar.hidden = !show;
+  $('rec').classList.toggle('barhide', !show);
+  if (show) el.style.marginBottom = '';
+  else { const keep = parseFloat(getComputedStyle(el).paddingBottom) - 4; el.style.marginBottom = -(el.offsetHeight - keep) + 'px'; }
+  setTimeout(() => { if (rec && settings.liveMap) sizeLive(); }, 380);   // the map grows into the freed space
+}
+function barTick() {
+  const moving = !rec.paused && rec.phase === 'rec' && rec.v * 3.6 >= 12;
+  barShow(!(settings.hideBar && moving && Date.now() - bar.touch > 5000));
+}
+$('rec').addEventListener('pointerdown', () => { bar.touch = Date.now(); if (rec) barShow(true); }, true);
+
 async function stopRide() {
   if (!rec) return;
   clearInterval(tickH); clearInterval(saveH);
@@ -740,6 +770,8 @@ $('setBtn').onclick = () => sheet(`<h2 style="margin-top:0">Nastavení</h2>
   <label>Pauza pod<span class="row"><button class="icon" data-k="pauseKmh" data-d="-1">−</button><b class="num" id="vP" style="width:56px;text-align:center"></b><button class="icon" data-k="pauseKmh" data-d="1">+</button></span></label>
   <label>Kalibrace náklonu při každém startu<input type="checkbox" class="sw" id="sCal"></label>
   <label>Náklon a g na obrazovce jízdy<input type="checkbox" class="sw" id="sGa"></label>
+  <label>Aktuální náklon pod mapou (velký ukazatel a úhel)<input type="checkbox" class="sw" id="sLm"></label>
+  <label>Schovat Pauza a STOP za jízdy (ukáže je dotek displeje)<input type="checkbox" class="sw" id="sHb"></label>
   <label>Tmavá mapa<input type="checkbox" class="sw" id="sDm"></label>
   <label>Experimentální: rychlost do zatáček (v navigaci)<input type="checkbox" class="sw" id="sCv"></label>
   <label>Styl doporučení<span class="seg row" id="sCvS"><button data-g="0.25">Opatrně</button><button data-g="0.32">Klidně</button><button data-g="0.42">Svižně</button></span></label>
@@ -757,6 +789,8 @@ $('setBtn').onclick = () => sheet(`<h2 style="margin-top:0">Nastavení</h2>
   $('sCal').onchange = e => { settings.calib = e.target.checked; saveSettings(); };
   $('sDm').checked = settings.darkMap; $('sDm').onchange = e => { settings.darkMap = e.target.checked; saveSettings(); mapLook(); };
   $('sGa').checked = settings.showGauges; $('sGa').onchange = e => { settings.showGauges = e.target.checked; saveSettings(); };
+  $('sLm').checked = !!settings.leanMap; $('sLm').onchange = e => { settings.leanMap = e.target.checked; saveSettings(); $('rec').classList.toggle('leanmap', settings.leanMap); };
+  $('sHb').checked = !!settings.hideBar; $('sHb').onchange = e => { settings.hideBar = e.target.checked; saveSettings(); };
   $('sCv').checked = settings.curveAdv; $('sCv').onchange = e => { settings.curveAdv = e.target.checked; saveSettings(); };
   const segUpd = () => $('sCvS').querySelectorAll('button').forEach(b => b.classList.toggle('on', +b.dataset.g === settings.curveG));
   segUpd(); $('sCvS').onclick = e => { const b = e.target.closest('button'); if (!b) return; e.preventDefault(); settings.curveG = +b.dataset.g; saveSettings(); segUpd(); };
@@ -775,6 +809,7 @@ const FEEDBACK_MAIL = 'betatesterucet@gmail.com';
 const INVITE_URL = new URL('pozvanka.html', location.href).href;
 // Newest first. Add a line for each release so testers see what changed.
 const CHANGES = {
+  17: ['Tlačítka Pauza a STOP se za jízdy schovají, dotkni se displeje a vrátí se', 'Velký ukazatel aktuálního náklonu pod mapou (zapni v Nastavení)'],
   16: ['Zpětná vazba se posílá rovnou e-mailem'],
   15: ['Aplikace pro Android ke stažení (APK)', 'Pozvánka pro testery a návod k instalaci na iPhone i Android', 'Zpětná vazba přímo z aplikace (Nastavení › Testování)', 'Upozornění na novou verzi a přehled novinek'],
   14: ['Příjezd do cíle s dotazem na ukončení jízdy', 'Rekordy jízdy (max. rychlost, náklon, g) na mapě'],

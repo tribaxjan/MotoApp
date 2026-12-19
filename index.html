@@ -98,6 +98,19 @@ h2{font:600 22px/1.1 "Barlow Condensed",sans-serif;margin:26px 0 10px}
 .rstats .tile b{font-size:26px}
 .rbtns{display:grid;grid-template-columns:1fr 1fr;gap:10px;padding:12px 16px calc(14px + var(--sab));margin-top:auto}
 .rbtns button{min-height:64px;font-size:19px;border-radius:18px}
+#rec .rbtns{transition:margin-bottom .35s ease,opacity .25s ease}
+#rec.barhide .rbtns{opacity:0;pointer-events:none}
+.wlean{display:none;margin:8px 16px 8px;background:var(--panel);border-radius:20px;padding:4px 14px 10px}
+.leanmap.withmap .wlean{display:block}
+.wl-top{display:flex;align-items:center;justify-content:center;gap:18px}
+.wl-top .num{font:700 60px/1 "Barlow Condensed";min-width:110px;text-align:center}
+.wl-side{font-size:30px;color:#ffffff1f;transition:color .15s}
+.wl-side.on{color:var(--wlc,var(--cyan))}
+.wl-bar{position:relative;height:16px;border-radius:8px;background:#0f1216;overflow:hidden;margin-top:4px}
+.wl-fill{position:absolute;top:0;bottom:0;background:var(--wlc,var(--cyan))}
+.wl-mid{position:absolute;left:50%;top:0;bottom:0;width:3px;margin-left:-1.5px;background:#fff}
+#wlTicks i{position:absolute;top:0;bottom:0;width:2px;margin-left:-1px;background:#ffffff40}
+.paused .wlean{opacity:.45}
 #stopBtn{background:var(--red);color:#fff;position:relative;overflow:hidden}
 #stopBtn i{position:absolute;inset:0;background:#ffffff40;transform-origin:left;transform:scaleX(0)}
 .calib{position:absolute;inset:0;background:#0e1013f2;display:none;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:30px;z-index:20}
@@ -243,6 +256,10 @@ body.darkmap .leaflet-container{background:#12151a}
     <div class="lbtns"><button class="icon glass" id="lNorth" aria-label="Orientace mapy">N</button></div>
     <div class="lpause" id="lPause">Automatická pauza</div>
   </div>
+  <div class="wlean" aria-label="Náklon">
+    <div class="wl-top"><b class="wl-side" id="wlL">◀</b><b class="num" id="wlNow">0°</b><b class="wl-side" id="wlR">▶</b></div>
+    <div class="wl-bar"><i class="wl-fill" id="wlFill"></i><i class="wl-mid"></i><div id="wlTicks"></div></div>
+  </div>
   <div class="speedo"><div class="v num" id="spd">0</div><div class="u">km/h</div><div class="paused-banner" id="pauseTxt">Automatická pauza</div></div>
   <div class="gauges">
     <div class="lean">
@@ -329,6 +346,6 @@ body.darkmap .leaflet-container{background:#12151a}
 <div class="toast" id="toast"></div>
 
 <script src="lib/leaflet.js"></script>
-<script src="app.js?v=16"></script>
+<script src="app.js?v=17"></script>
 </body>
 </html>
