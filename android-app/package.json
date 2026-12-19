@@ -2,7 +2,7 @@
   "name": "moto-jizda-android",
   "private": true,
   "version": "1.0.0",
-  "description": "Android obal (Capacitor) pro webovou aplikaci Moto Jízda",
+  "description": "Android obal (Capacitor) pro webovou aplikaci MotoRide",
   "dependencies": {
     "@capacitor/android": "^9.2.0",
     "@capacitor/cli": "^9.2.0",

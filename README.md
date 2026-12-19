@@ -1,4 +1,4 @@
-# Moto Jízda
+# MotoRide
 
 Webová aplikace (PWA) pro záznam jízdy na motorce: GPS trasa, rychlost, zrychlení a brzdění v g, náklon, automatická pauza, historie jízd, statistiky, grafy a přehrávání jízdy na mapě.
 
@@ -20,6 +20,6 @@ Při každém vydání:
 Složka `android-app/` je obal z Capacitoru, který načítá web https://tribaxjan.github.io/MotoApp/. Obsah se proto aktualizuje sám, nový APK je potřeba jen při změně v `android-app/` (oprávnění, ikona, nativní pluginy).
 
 GitHub Actions (`.github/workflows/android.yml`) APK sestaví při každé změně v `android-app/` na `main` a nahraje ho na stálý odkaz:
-https://github.com/tribaxjan/MotoApp/releases/download/android/moto-jizda.apk
+https://github.com/tribaxjan/MotoApp/releases/download/android/motoride.apk
 
 APK je podepsaný testovacím klíčem `android-app/test.keystore` (heslo je ve workflow). Klíč je veřejný, slouží jen pro testování. Pro Google Play se vytvoří nový, tajný klíč.
