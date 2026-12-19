@@ -1,0 +1,69 @@
+# Builds the Android APK (a Capacitor shell that loads https://tribaxjan.github.io/MotoApp/)
+# and publishes it at a fixed link:
+#   https://github.com/tribaxjan/MotoApp/releases/download/android/moto-jizda.apk
+# The app's content comes from the website, so ordinary updates need no new APK.
+name: Android APK
+on:
+  push:
+    branches: [main]
+    paths: ['android-app/**', '.github/workflows/android.yml', 'icon-512.png']
+  pull_request:
+    paths: ['android-app/**', '.github/workflows/android.yml']
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    defaults: { run: { working-directory: android-app } }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with: { node-version: 24 }
+      - uses: actions/setup-java@v5
+        with: { distribution: temurin, java-version: 21 }
+      - run: npm ci
+      - run: npx cap add android
+      - name: Permissions, app icon, version
+        run: |
+          M=android/app/src/main/AndroidManifest.xml
+          sed -i 's#</manifest>#    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />\n    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />\n    <uses-permission android:name="android.permission.WAKE_LOCK" />\n    <uses-feature android:name="android.hardware.location.gps" android:required="false" />\n</manifest>#' $M
+          sed -i 's#<activity#<activity android:screenOrientation="portrait"#' $M
+          command -v convert >/dev/null || sudo apt-get install -y imagemagick
+          R=android/app/src/main/res
+          for f in $(find $R -name splash.png); do
+            W=$(identify -format %w $f); H=$(identify -format %h $f); S=$(( (W<H?W:H) / 3 ))
+            convert -size ${W}x${H} xc:'#0e1013' \( ../icon-512.png -resize ${S}x${S} \) -gravity center -composite $f
+          done
+          rm -rf $R/mipmap-anydpi-v26
+          for d in mdpi:48 hdpi:72 xhdpi:96 xxhdpi:144 xxxhdpi:192; do
+            convert ../icon-512.png -resize ${d#*:}x${d#*:} $R/mipmap-${d%%:*}/ic_launcher.png
+            cp $R/mipmap-${d%%:*}/ic_launcher.png $R/mipmap-${d%%:*}/ic_launcher_round.png
+            rm -f $R/mipmap-${d%%:*}/ic_launcher_foreground.png
+          done
+          G=android/app/build.gradle
+          sed -i "s/versionCode 1$/versionCode ${{ github.run_number }}/; s/versionName \"1.0\"/versionName \"1.${{ github.run_number }}\"/" $G
+          cat >> $G <<'GRADLE'
+          android {
+              signingConfigs {
+                  test {
+                      storeFile file('../../test.keystore')
+                      storePassword 'motojizda-test'
+                      keyAlias 'motojizda'
+                      keyPassword 'motojizda-test'
+                  }
+              }
+              buildTypes { release { signingConfig signingConfigs.test; minifyEnabled false } }
+          }
+          GRADLE
+      - run: npx cap sync android
+      - run: cd android && ./gradlew assembleRelease --no-daemon
+      - run: cp android/app/build/outputs/apk/release/app-release.apk moto-jizda.apk
+      - uses: actions/upload-artifact@v4
+        with: { name: moto-jizda-apk, path: android-app/moto-jizda.apk }
+      - name: Publish at the fixed download link
+        if: github.event_name != 'pull_request'
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          gh release view android >/dev/null 2>&1 || gh release create android --title "Moto Jízda pro Android" --notes "Instalační soubor pro testery. Obsah aplikace se aktualizuje sám z webu."
+          gh release upload android moto-jizda.apk --clobber
