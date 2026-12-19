@@ -1,6 +1,6 @@
 {
   "appId": "cz.tribax.motojizda",
-  "appName": "Moto Jízda",
+  "appName": "MotoRide",
   "webDir": "www",
   "server": {
     "url": "https://tribaxjan.github.io/MotoApp/",

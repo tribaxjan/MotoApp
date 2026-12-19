@@ -1,6 +1,6 @@
 {
-  "name": "Moto Jízda",
-  "short_name": "Moto Jízda",
+  "name": "MotoRide",
+  "short_name": "MotoRide",
   "description": "Záznam jízdy na motorce: trasa, rychlost, náklon, zrychlení a brzdění.",
   "start_url": "./",
   "scope": "./",

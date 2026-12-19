@@ -1,7 +1,7 @@
 'use strict';
 {
 const $ = id => document.getElementById(id);
-const VERSION = 17;
+const VERSION = 18;
 window.addEventListener('error', e => { if (!e.filename || /^Script error/i.test(e.message || '')) return; try { const t = document.getElementById('toast'); t.textContent = 'Chyba: ' + e.message; t.classList.add('on'); setTimeout(() => t.classList.remove('on'), 6000); } catch {} });
 const G = 9.81, D2R = Math.PI / 180, R2D = 180 / Math.PI;
 const clamp = (x, a, b) => Math.max(a, Math.min(b, x));
@@ -796,7 +796,7 @@ $('setBtn').onclick = () => sheet(`<h2 style="margin-top:0">Nastavení</h2>
   segUpd(); $('sCvS').onclick = e => { const b = e.target.closest('button'); if (!b) return; e.preventDefault(); settings.curveG = +b.dataset.g; saveSettings(); segUpd(); };
   $('sReset').onclick = () => { cal = defaultCal(); saveCal(); toast('Kalibrace smazána'); };
   $('sDemo').onclick = () => { closeSheet(); makeDemo(); };
-  $('sExp').onclick = async () => download('moto-jizdy-zaloha.json', JSON.stringify(await DB.all()), 'application/json');
+  $('sExp').onclick = async () => download('motoride-zaloha.json', JSON.stringify(await DB.all()), 'application/json');
   $('sImp').onchange = async e => { try { const arr = JSON.parse(await e.target.files[0].text()); for (const r of arr) if (r.id && r.gps) await DB.put(r); toast('Obnoveno ' + arr.length + ' jízd'); closeSheet(); renderHome(); } catch { toast('Soubor nejde načíst'); } };
   $('sOk').onclick = closeSheet;
   $('sInv').onclick = () => shareText('Zkus moji appku na motorku', 'Ahoj, dělám appku na záznam jízdy na motorce. Nainstaluj si ji odsud a dej vědět, co ti nefunguje:', INVITE_URL);
@@ -809,6 +809,7 @@ const FEEDBACK_MAIL = 'betatesterucet@gmail.com';
 const INVITE_URL = new URL('pozvanka.html', location.href).href;
 // Newest first. Add a line for each release so testers see what changed.
 const CHANGES = {
+  18: ['Aplikace se teď jmenuje MotoRide'],
   17: ['Tlačítka Pauza a STOP se za jízdy schovají, dotkni se displeje a vrátí se', 'Velký ukazatel aktuálního náklonu pod mapou (zapni v Nastavení)'],
   16: ['Zpětná vazba se posílá rovnou e-mailem'],
   15: ['Aplikace pro Android ke stažení (APK)', 'Pozvánka pro testery a návod k instalaci na iPhone i Android', 'Zpětná vazba přímo z aplikace (Nastavení › Testování)', 'Upozornění na novou verzi a přehled novinek'],
@@ -826,7 +827,7 @@ function deviceInfo() {
   const ua = navigator.userAgent, ios = /iPhone|iPad|iPod/.exec(ua), and = /Android [\d.]+/.exec(ua);
   const osv = ios ? 'iOS ' + ((/OS (\d+[_\d]*)/.exec(ua) || [, '?'])[1]).replace(/_/g, '.') : and ? and[0] : navigator.platform;
   const inst = CAP ? 'Android aplikace' : matchMedia('(display-mode: standalone)').matches || navigator.standalone ? 'z plochy' : 'v prohlížeči';
-  return `Moto Jízda verze ${VERSION}, ${osv}, ${inst}, displej ${screen.width}×${screen.height}`;
+  return `MotoRide verze ${VERSION}, ${osv}, ${inst}, displej ${screen.width}×${screen.height}`;
 }
 function feedback() {
   sheet(`<h2 style="margin-top:0">Zpětná vazba</h2>
@@ -836,8 +837,8 @@ function feedback() {
   <div class="btns"><button id="fbOk" style="background:var(--acc);color:#140a05">Odeslat e-mailem</button><button id="fbAlt">Poslat jinak (WhatsApp, SMS…)</button><button id="fbNo">Zrušit</button></div>`, () => {
     $('fbNo').onclick = closeSheet;
     const msg = () => { const t = $('fbT').value.trim(); if (!t) toast('Napiš pár slov'); return t && t + '\n\n(' + deviceInfo() + ')'; };
-    $('fbOk').onclick = () => { const m = msg(); if (!m) return; location.href = 'mailto:' + FEEDBACK_MAIL + '?subject=' + encodeURIComponent('Moto Jízda: zpětná vazba (verze ' + VERSION + ')') + '&body=' + encodeURIComponent(m); closeSheet(); };
-    $('fbAlt').onclick = () => { const m = msg(); if (!m) return; shareText('Moto Jízda: zpětná vazba', m); closeSheet(); };
+    $('fbOk').onclick = () => { const m = msg(); if (!m) return; location.href = 'mailto:' + FEEDBACK_MAIL + '?subject=' + encodeURIComponent('MotoRide: zpětná vazba (verze ' + VERSION + ')') + '&body=' + encodeURIComponent(m); closeSheet(); };
+    $('fbAlt').onclick = () => { const m = msg(); if (!m) return; shareText('MotoRide: zpětná vazba', m); closeSheet(); };
   });
 }
 function whatsNew(since) {
@@ -884,7 +885,7 @@ async function download(name, text, type) {
 $('gpxBtn').onclick = () => {
   const r = cur, segs = {};
   r.gps.forEach(p => (segs[p[6]] = segs[p[6]] || []).push(p));
-  const x = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="Moto Jizda" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${esc(r.name)}</name>` +
+  const x = `<?xml version="1.0" encoding="UTF-8"?>\n<gpx version="1.1" creator="MotoRide" xmlns="http://www.topografix.com/GPX/1/1"><trk><name>${esc(r.name)}</name>` +
     Object.values(segs).map(sg => '<trkseg>' + sg.map(p => `<trkpt lat="${p[1]}" lon="${p[2]}">${p[3] != null ? `<ele>${p[3]}</ele>` : ''}<time>${new Date(p[0]).toISOString()}</time></trkpt>`).join('') + '</trkseg>').join('') + '</trk></gpx>';
   download((r.name || 'jizda').replace(/[^\w\-]+/g, '_') + '.gpx', x, 'application/gpx+xml');
 };

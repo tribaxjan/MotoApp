@@ -1,6 +1,6 @@
 # Builds the Android APK (a Capacitor shell that loads https://tribaxjan.github.io/MotoApp/)
 # and publishes it at a fixed link:
-#   https://github.com/tribaxjan/MotoApp/releases/download/android/moto-jizda.apk
+#   https://github.com/tribaxjan/MotoApp/releases/download/android/motoride.apk
 # The app's content comes from the website, so ordinary updates need no new APK.
 name: Android APK
 on:
@@ -58,12 +58,12 @@ jobs:
           GRADLE
       - run: npx cap sync android
       - run: cd android && ./gradlew assembleRelease --no-daemon
-      - run: cp android/app/build/outputs/apk/release/app-release.apk moto-jizda.apk
+      - run: cp android/app/build/outputs/apk/release/app-release.apk motoride.apk && cp motoride.apk moto-jizda.apk
       - uses: actions/upload-artifact@v4
-        with: { name: moto-jizda-apk, path: android-app/moto-jizda.apk }
+        with: { name: motoride-apk, path: android-app/motoride.apk }
       - name: Publish at the fixed download link
         if: github.event_name != 'pull_request'
         env: { GH_TOKEN: '${{ github.token }}' }
         run: |
-          gh release view android >/dev/null 2>&1 || gh release create android --title "Moto Jízda pro Android" --notes "Instalační soubor pro testery. Obsah aplikace se aktualizuje sám z webu."
-          gh release upload android moto-jizda.apk --clobber
+          gh release view android >/dev/null 2>&1 || gh release create android --title "MotoRide pro Android" --notes "Instalační soubor pro testery. Obsah aplikace se aktualizuje sám z webu."
+          gh release upload android motoride.apk moto-jizda.apk --clobber
